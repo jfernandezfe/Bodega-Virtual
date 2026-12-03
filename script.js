@@ -16,7 +16,14 @@ let pixelRatio = 1;
 const shelves = [];
 let selectedShelfId = null;
 let hoveredShelfId = null;
+let hoveredLevelIndex = null;
 let nextShelfId = 1;
+let focusedShelfId = null;
+let focusedLevelIndex = null;
+let focusedCameraAngle = 0;
+let focusedCameraElevation = 0.04;
+const exitShelfViewButton = document.getElementById('exitShelfView');
+const levelViewInfo = document.getElementById('levelViewInfo');
 const WALL_CLEARANCE = 0.02;
 const shelfPointer = { draggingId: null, lastX: 0, lastY: 0 };
 const shelfInputs = {
@@ -29,6 +36,8 @@ const shelfInputs = {
 };
 const shelfPanel = document.getElementById('shelfPanel');
 const shelfLockButton = document.getElementById('shelfLockButton');
+const shelfNameInput = document.getElementById('shelfName');
+const shelfIdentifierInput = document.getElementById('shelfIdentifier');
 
 function formatNumber(value) {
   return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))).replace('.', ',');
@@ -64,11 +73,14 @@ function project(x, z, camera) {
 }
 
 function project3D(x, y, z, camera) {
-  const dx = x - length / 2;
-  const dz = z - width / 2;
-  const right = dx * Math.cos(view.angle) - dz * Math.sin(view.angle);
-  const up = dx * (-Math.sin(view.angle) * Math.sin(view.elevation)) + dz * (-Math.cos(view.angle) * Math.sin(view.elevation)) + y * Math.cos(view.elevation);
-  const forward = dx * (-Math.sin(view.angle) * Math.cos(view.elevation)) + dz * (-Math.cos(view.angle) * Math.cos(view.elevation)) - y * Math.sin(view.elevation);
+  const angle = camera.angle ?? view.angle;
+  const elevation = camera.elevation ?? view.elevation;
+  const dx = x - (camera.targetX ?? length / 2);
+  const dz = z - (camera.targetZ ?? width / 2);
+  const relativeY = y - (camera.targetY ?? 0);
+  const right = dx * Math.cos(angle) - dz * Math.sin(angle);
+  const up = dx * (-Math.sin(angle) * Math.sin(elevation)) + dz * (-Math.cos(angle) * Math.sin(elevation)) + relativeY * Math.cos(elevation);
+  const forward = dx * (-Math.sin(angle) * Math.cos(elevation)) + dz * (-Math.cos(angle) * Math.cos(elevation)) - relativeY * Math.sin(elevation);
   const depth = Math.max(1, camera.distance + forward);
   return { x: camera.cx + right * camera.focal / depth, y: camera.cy - up * camera.focal / depth, depth };
 }
@@ -102,6 +114,11 @@ function shelfCorners(shelf, y = 0) {
     y,
     z: shelf.z + lx * sin + lz * cos
   }));
+}
+
+function shelfLevelY(shelf, level) {
+  if (shelf.levels === 1) return Math.min(0.12, shelf.height / 2);
+  return 0.08 + (shelf.height - 0.16) * level / (shelf.levels - 1);
 }
 
 function shelfBounds(shelf) {
@@ -190,22 +207,91 @@ function drawShelves(camera) {
   if (!shelves.length) return;
   activeCamera = camera;
   const faces = [];
-  shelves.forEach(shelf => {
+  shelves.filter(shelf => focusedShelfId === null || shelf.id === focusedShelfId).forEach(shelf => {
     const post = Math.min(0.08, shelf.width / 10, shelf.length / 10);
     const dropOffset = shelf.dropOffset || 0;
     const corners = shelfCorners(shelf);
     corners.forEach(corner => addShelfCuboid(faces, shelf, corner.x, shelf.height / 2 + dropOffset, corner.z, post, shelf.height, post));
     for (let level = 0; level < shelf.levels; level++) {
-      const y = shelf.levels === 1 ? Math.min(0.12, shelf.height / 2) : 0.08 + (shelf.height - 0.16) * level / (shelf.levels - 1);
+      const y = shelfLevelY(shelf, level);
       addShelfCuboid(faces, shelf, shelf.x, y + dropOffset, shelf.z, shelf.length, Math.min(0.04, shelf.height / 5), shelf.width);
     }
   });
   faces.sort((a, b) => b.depth - a.depth);
   faces.forEach(face => {
-    const highlighted = face.selected || face.hovered;
-    const outline = face.locked ? '#d94343' : '#078d75';
+    const highlighted = focusedShelfId === null && !face.locked && (face.selected || face.hovered);
+    const outline = '#078d75';
     polygon(face.points, face.fill, highlighted ? outline : 'rgba(55,78,72,.48)', highlighted ? 1.8 : 0.7);
   });
+  if (focusedShelfId !== null && hoveredLevelIndex !== null) {
+    const shelf = shelves.find(item => item.id === focusedShelfId);
+    if (shelf) drawShelfLevelOutline(shelf, hoveredLevelIndex, camera);
+  }
+}
+
+function shelfLevelSurfaceCorners(shelf, level, camera) {
+  const thickness = Math.min(0.04, shelf.height / 5);
+  const y = shelfLevelY(shelf, level) + thickness / 2 + 0.003;
+  const angle = shelf.rotation * Math.PI / 180;
+  const point = (localX, localZ) => project3D(
+    shelf.x + localX * Math.cos(angle) - localZ * Math.sin(angle),
+    y,
+    shelf.z + localX * Math.sin(angle) + localZ * Math.cos(angle),
+    camera
+  );
+  return [
+    point(-shelf.length / 2, -shelf.width / 2),
+    point(shelf.length / 2, -shelf.width / 2),
+    point(shelf.length / 2, shelf.width / 2),
+    point(-shelf.length / 2, shelf.width / 2)
+  ];
+}
+
+function drawShelfLevelOutline(shelf, level, camera) {
+  polygon(shelfLevelSurfaceCorners(shelf, level, camera), null, '#078d75', 2);
+}
+
+function drawShelfLevelSurface(shelf, level, camera) {
+  activeCamera = camera;
+  const thickness = Math.min(0.04, shelf.height / 5);
+  const y = shelfLevelY(shelf, level) + thickness / 2 + 0.003;
+  const angle = shelf.rotation * Math.PI / 180;
+  const point = (localX, localZ) => project3D(
+    shelf.x + localX * Math.cos(angle) - localZ * Math.sin(angle),
+    y,
+    shelf.z + localX * Math.sin(angle) + localZ * Math.cos(angle),
+    camera
+  );
+  const corners = shelfLevelSurfaceCorners(shelf, level, camera);
+  polygon(corners, '#e2e9e6', '#718a80', 1.5);
+
+  ctx.save();
+  ctx.beginPath();
+  corners.forEach((corner, index) => index ? ctx.lineTo(corner.x, corner.y) : ctx.moveTo(corner.x, corner.y));
+  ctx.closePath();
+  ctx.clip();
+  for (let x = -shelf.length / 2; x <= shelf.length / 2 + 0.001; x += 0.25) {
+    const major = Math.abs(x - Math.round(x)) < 0.001;
+    drawLine(point(x, -shelf.width / 2), point(x, shelf.width / 2), major ? 'rgba(43,91,77,.30)' : 'rgba(43,91,77,.13)', major ? 1 : 0.6);
+  }
+  for (let z = -shelf.width / 2; z <= shelf.width / 2 + 0.001; z += 0.25) {
+    const major = Math.abs(z - Math.round(z)) < 0.001;
+    drawLine(point(-shelf.length / 2, z), point(shelf.length / 2, z), major ? 'rgba(43,91,77,.30)' : 'rgba(43,91,77,.13)', major ? 1 : 0.6);
+  }
+  ctx.restore();
+  polygon(corners, null, hoveredLevelIndex === level ? '#078d75' : '#718a80', hoveredLevelIndex === level ? 2 : 1.5);
+}
+
+function pointInPolygon(x, y, points) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i];
+    const b = points[j];
+    const crosses = (a.y > y) !== (b.y > y)
+      && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x;
+    if (crosses) inside = !inside;
+  }
+  return inside;
 }
 
 function drawWalls(camera) {
@@ -269,12 +355,13 @@ function draw() {
 
   const maxDimension = Math.max(length, width);
   const distance = maxDimension * 1.45 + 7;
-  const camera = {
-    cx: w / 2 + view.panX,
-    cy: h * 0.57 + view.panY,
-    distance,
-    focal: Math.min(w, h) * 1.1 * view.zoom
-  };
+  const camera = createCamera(w, h);
+  if (focusedShelfId !== null) {
+    const focusedShelf = shelves.find(shelf => shelf.id === focusedShelfId);
+    if (focusedShelf && focusedLevelIndex !== null) drawShelfLevelSurface(focusedShelf, focusedLevelIndex, camera);
+    else drawShelves(camera);
+    return;
+  }
   const corners = [project(0, 0, camera), project(length, 0, camera), project(length, width, camera), project(0, width, camera)];
 
   ctx.save();
@@ -347,6 +434,82 @@ function drawDimensionLabel(point, label, w, h) {
   ctx.fillText(label, x, y);
 }
 
+function createCamera(w, h) {
+  const focusedShelf = shelves.find(shelf => shelf.id === focusedShelfId);
+  const focal = Math.min(w, h) * 1.1 * view.zoom;
+  if (focusedShelf) {
+    const levelFocused = focusedLevelIndex !== null;
+    const fitScale = levelFocused
+      ? Math.min(w * 0.72 / Math.max(focusedShelf.length, 0.5), h * 0.62 / Math.max(focusedShelf.width, 0.5))
+      : Math.min(w * 0.68 / Math.max(focusedShelf.length, 0.5), h * 0.68 / Math.max(focusedShelf.height, 0.5));
+    return {
+      cx: w / 2,
+      cy: h / 2,
+      distance: Math.max(2, focal / fitScale + focusedShelf.width / 2 + 1),
+      focal,
+      targetX: focusedShelf.x,
+      targetY: levelFocused ? shelfLevelY(focusedShelf, focusedLevelIndex) + Math.min(0.04, focusedShelf.height / 5) / 2 : focusedShelf.height / 2,
+      targetZ: focusedShelf.z,
+      angle: focusedCameraAngle,
+      elevation: focusedCameraElevation
+    };
+  }
+  return {
+    cx: w / 2 + view.panX,
+    cy: h * 0.57 + view.panY,
+    distance: Math.max(length, width) * 1.45 + 7,
+    focal,
+    targetX: length / 2,
+    targetY: 0,
+    targetZ: width / 2,
+    angle: view.angle,
+    elevation: view.elevation
+  };
+}
+
+function enterShelfView(shelf) {
+  focusedShelfId = shelf.id;
+  focusedLevelIndex = null;
+  hoveredLevelIndex = null;
+  focusedCameraAngle = -shelf.rotation * Math.PI / 180;
+  focusedCameraElevation = 0.04;
+  view.zoom = 1;
+  exitShelfViewButton.textContent = '← Volver al plano de bodega';
+  exitShelfViewButton.hidden = false;
+  levelViewInfo.hidden = true;
+  draw();
+}
+
+function enterShelfLevelView(shelf, level) {
+  focusedShelfId = shelf.id;
+  focusedLevelIndex = level;
+  hoveredLevelIndex = null;
+  focusedCameraAngle = -shelf.rotation * Math.PI / 180;
+  focusedCameraElevation = 1.35;
+  view.zoom = 1;
+  const spacing = shelf.levels > 1 ? `${formatNumber((shelf.height - 0.16) / (shelf.levels - 1))} m` : 'no aplica';
+  levelViewInfo.textContent = `Piso ${level + 1} de ${shelf.levels} · ${formatNumber(shelf.length)} × ${formatNumber(shelf.width)} m · Separación vertical: ${spacing}`;
+  levelViewInfo.hidden = false;
+  exitShelfViewButton.textContent = '← Volver a la repisa';
+  exitShelfViewButton.hidden = false;
+  draw();
+}
+
+function exitShelfView() {
+  if (focusedLevelIndex !== null) {
+    focusedLevelIndex = null;
+    levelViewInfo.hidden = true;
+    exitShelfViewButton.textContent = '← Volver al plano de bodega';
+  } else {
+    focusedShelfId = null;
+    exitShelfViewButton.hidden = true;
+  }
+  view.zoom = 1;
+  draw();
+}
+
+exitShelfViewButton.addEventListener('click', exitShelfView);
+
 function resetView() {
   view.angle = -0.68;
   view.elevation = 0.83;
@@ -371,7 +534,10 @@ canvas.addEventListener('pointermove', (event) => {
   const deltaY = event.clientY - view.lastY;
   view.lastX = event.clientX;
   view.lastY = event.clientY;
-  if (view.panning) {
+  if (focusedShelfId !== null) {
+    focusedCameraAngle -= deltaX * 0.008;
+    focusedCameraElevation = Math.max(-0.45, Math.min(Math.PI / 2, focusedCameraElevation + deltaY * 0.006));
+  } else if (view.panning) {
     view.panX += deltaX;
     view.panY += deltaY;
   } else {
@@ -423,12 +589,15 @@ function selectedShelf() {
 function syncShelfPanel() {
   const shelf = selectedShelf();
   Object.values(shelfInputs).forEach(input => { input.disabled = !shelf || shelf.locked; });
+  shelfNameInput.disabled = !shelf || shelf.locked;
+  shelfIdentifierInput.value = shelf ? shelf.identifier : '';
   document.getElementById('rotateShelfLeft').disabled = !shelf || shelf.locked;
   document.getElementById('rotateShelfRight').disabled = !shelf || shelf.locked;
   document.getElementById('deleteShelf').disabled = !shelf || shelf.locked;
   shelfLockButton.hidden = !shelf;
   shelfLockButton.classList.toggle('is-locked', Boolean(shelf && shelf.locked));
   shelfLockButton.classList.toggle('is-unlocked', Boolean(shelf && !shelf.locked));
+  shelfNameInput.value = shelf ? shelf.name : '';
   if (shelf) {
     shelfLockButton.textContent = shelf.locked ? '🔓' : '🔒';
     shelfLockButton.setAttribute('aria-label', shelf.locked ? 'Desbloquear repisa' : 'Fijar repisa');
@@ -436,7 +605,7 @@ function syncShelfPanel() {
   }
   updateShelfLockButtonPosition();
   document.getElementById('shelfSelectionHint').textContent = shelf
-    ? `Repisas creadas: ${shelves.length} · Giro: ${formatNumber(shelf.rotation)}°`
+    ? `${shelf.name} · Repisas creadas: ${shelves.length} · Giro: ${formatNumber(shelf.rotation)}°`
     : 'Selecciona una repisa en el plano para editarla.';
   if (shelf) {
     shelfInputs.length.value = shelf.length;
@@ -495,23 +664,43 @@ function findShelfAt(x, y) {
 canvas.addEventListener('pointermove', event => {
   if (event.pointerType !== 'mouse' || shelfPointer.draggingId !== null) return;
   if (view.dragging || view.panning) {
-    if (hoveredShelfId !== null) {
+    if (hoveredShelfId !== null || hoveredLevelIndex !== null) {
       hoveredShelfId = null;
+      hoveredLevelIndex = null;
       draw();
     }
     return;
   }
   const rect = canvas.getBoundingClientRect();
-  const shelf = findShelfAt(event.clientX - rect.left, event.clientY - rect.top);
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+  if (focusedShelfId !== null) {
+    const shelf = shelves.find(item => item.id === focusedShelfId);
+    let nextLevel = null;
+    if (shelf && focusedLevelIndex !== null) {
+      if (pointInPolygon(x, y, shelfLevelSurfaceCorners(shelf, focusedLevelIndex, currentCamera))) nextLevel = focusedLevelIndex;
+    } else if (shelf) {
+      nextLevel = findLevelAt(shelf, x, y);
+    }
+    if (nextLevel !== hoveredLevelIndex || hoveredShelfId !== null) {
+      hoveredLevelIndex = nextLevel;
+      hoveredShelfId = null;
+      draw();
+    }
+    return;
+  }
+  const shelf = findShelfAt(x, y);
   const nextHoveredId = shelf ? shelf.id : null;
-  if (nextHoveredId !== hoveredShelfId) {
+  if (nextHoveredId !== hoveredShelfId || hoveredLevelIndex !== null) {
     hoveredShelfId = nextHoveredId;
+    hoveredLevelIndex = null;
     draw();
   }
 }, true);
 canvas.addEventListener('pointerleave', event => {
-  if (event.pointerType !== 'mouse' || hoveredShelfId === null) return;
+  if (event.pointerType !== 'mouse' || (hoveredShelfId === null && hoveredLevelIndex === null)) return;
   hoveredShelfId = null;
+  hoveredLevelIndex = null;
   draw();
 });
 
@@ -551,7 +740,8 @@ function animateShelfDrop(shelf) {
 }
 
 function createShelf() {
-  const shelf = { id: nextShelfId++, length: 2, width: 0.8, height: Math.min(2, wallHeight), levels: 3, x: length / 2, z: width / 2, rotation: 0 };
+  const id = nextShelfId++;
+  const shelf = { id, name: `Repisa ${String(id).padStart(2, '0')}`, identifier: `A${id}`, length: 2, width: 0.8, height: Math.min(2, wallHeight), levels: 3, x: length / 2, z: width / 2, rotation: 0 };
   if (!shelfFitsRoom(shelf)) {
     window.alert('La repisa (largo o ancho) es más grande que el espacio disponible de la bodega. Aumenta las dimensiones de la bodega para poder agregarla.');
     return;
@@ -580,6 +770,12 @@ function createShelf() {
   animateShelfDrop(shelf);
 }
 
+shelfNameInput.addEventListener('input', () => {
+  const shelf = selectedShelf();
+  if (!shelf || shelf.locked) return;
+  shelf.name = shelfNameInput.value;
+  document.getElementById('shelfSelectionHint').textContent = `${shelf.name} · Repisas creadas: ${shelves.length} · Giro: ${formatNumber(shelf.rotation)}°`;
+});
 document.getElementById('addShelf').addEventListener('click', createShelf);
 document.getElementById('toggleShelfPanel').addEventListener('click', event => {
   const minimized = shelfPanel.classList.toggle('is-minimized');
@@ -635,8 +831,48 @@ Object.entries(shelfInputs).forEach(([key, input]) => {
   });
 });
 
+function findLevelAt(shelf, x, y) {
+  const thickness = Math.min(0.04, shelf.height / 5);
+  let bestLevel = null;
+  let bestDistance = Infinity;
+  for (let level = 0; level < shelf.levels; level++) {
+    const levelY = shelfLevelY(shelf, level);
+    const corners = shelfCorners(shelf, levelY + thickness / 2).concat(shelfCorners(shelf, levelY - thickness / 2));
+    const projected = corners.map(point => project3D(point.x, point.y, point.z, currentCamera));
+    const minX = Math.min(...projected.map(point => point.x)) - 8;
+    const maxX = Math.max(...projected.map(point => point.x)) + 8;
+    const center = project3D(shelf.x, levelY, shelf.z, currentCamera);
+    const distance = Math.abs(y - center.y);
+    const levelSpacing = shelf.levels > 1 ? Math.abs(project3D(shelf.x, shelfLevelY(shelf, Math.min(level + 1, shelf.levels - 1)), shelf.z, currentCamera).y - center.y) : 0;
+    if (x >= minX && x <= maxX && distance <= Math.max(12, levelSpacing * 0.45) && distance < bestDistance) {
+      bestLevel = level;
+      bestDistance = distance;
+    }
+  }
+  return bestLevel;
+}
+
+canvas.addEventListener('dblclick', event => {
+  const rect = canvas.getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+  if (focusedShelfId !== null) {
+    const shelf = shelves.find(item => item.id === focusedShelfId);
+    const level = shelf ? findLevelAt(shelf, x, y) : null;
+    if (shelf && level !== null) enterShelfLevelView(shelf, level);
+    event.preventDefault();
+    return;
+  }
+  const shelf = findShelfAt(x, y);
+  if (!shelf) return;
+  selectedShelfId = shelf.id;
+  syncShelfPanel();
+  enterShelfView(shelf);
+  event.preventDefault();
+});
+
 canvas.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || !currentCamera) return;
+  if (event.button !== 0 || !currentCamera || focusedLevelIndex !== null) return;
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
@@ -684,6 +920,10 @@ function isShelfInputFocused() {
   return active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
 }
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && focusedShelfId !== null) {
+    exitShelfView();
+    return;
+  }
   const shelf = selectedShelf();
   if (!shelf || shelf.locked || isShelfInputFocused()) return;
   const moves = { ArrowLeft: [-0.25, 0], ArrowRight: [0.25, 0], ArrowUp: [0, -0.25], ArrowDown: [0, 0.25] };
@@ -726,13 +966,7 @@ widthInput.addEventListener('input', refreshShelvesAfterResize);
 function updateCurrentCamera() {
   const w = canvas.width / pixelRatio;
   const h = canvas.height / pixelRatio;
-  const maxDimension = Math.max(length, width);
-  currentCamera = {
-    cx: w / 2 + view.panX,
-    cy: h * 0.57 + view.panY,
-    distance: maxDimension * 1.45 + 7,
-    focal: Math.min(w, h) * 1.1 * view.zoom
-  };
+  currentCamera = createCamera(w, h);
 }
 const originalDraw = draw;
 draw = function () {

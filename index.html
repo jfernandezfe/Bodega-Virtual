@@ -11,6 +11,8 @@
     <main class="app-shell">
       <canvas id="floorCanvas" aria-label="Plano 3D interactivo de la bodega" role="img"></canvas>
       <button type="button" id="shelfLockButton" class="shelf-lock-button" aria-label="Fijar repisa" title="Fijar repisa" hidden>🔒</button>
+      <button type="button" id="exitShelfView" class="exit-shelf-view" hidden>← Volver al plano de bodega</button>
+      <div id="levelViewInfo" class="level-view-info" role="status" hidden></div>
 
       <header class="topbar">
         <a class="brand" href="#" aria-label="Bodega virtual, inicio">
@@ -68,6 +70,8 @@
           <button type="button" id="addShelf" class="add-shelf-button">＋ Agregar repisa</button>
           <p id="shelfSelectionHint" class="shelf-hint">Selecciona una repisa en el plano para editarla.</p>
           <div class="shelf-fields">
+            <label class="shelf-name-field">Nombre<input id="shelfName" type="text" value="" disabled /></label>
+            <label>Identificador<input id="shelfIdentifier" type="text" value="" readonly /></label>
             <label>Largo (X)<input id="shelfLength" type="number" min="0.5" max="100" step="0.5" value="2" disabled /></label>
             <label>Ancho (Z)<input id="shelfWidth" type="number" min="0.5" max="100" step="0.5" value="0.8" disabled /></label>
             <label>Alto<input id="shelfHeight" type="number" min="0.5" max="30" step="0.5" value="2" disabled /></label>
@@ -80,7 +84,7 @@
             <button type="button" id="rotateShelfRight" disabled title="Girar 90°">↷ 90°</button>
             <button type="button" id="deleteShelf" class="delete-shelf" disabled>Eliminar</button>
           </div>
-          <p class="shelf-hint">Arrastra una repisa para ubicarla. Flechas: mover por X/Z · Q/E: girar 90°.</p>
+          <p class="shelf-hint">Arrastra una repisa para ubicarla. Flechas: mover por X/Z · Q/E: girar 90°. Doble clic: vista frontal.</p>
         </div>
       </aside>
     </main>

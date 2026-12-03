@@ -25,6 +25,11 @@ button, input { font: inherit; }
 .shelf-lock-button.is-locked { border-color: #d94343; color: #c83232; background: #fff0f0; }
 .shelf-lock-button.is-locked:hover { border-color: #bd2929; background: #ffe3e3; }
 .shelf-lock-button[hidden] { display: none; }
+.exit-shelf-view { position: absolute; z-index: 4; top: 88px; left: 50%; transform: translateX(-50%); padding: 9px 13px; border: 1px solid #dfe5e9; border-radius: 8px; color: #40505c; background: rgba(255,255,255,.94); box-shadow: 0 4px 14px #24364418; font-size: 11px; cursor: pointer; }
+.exit-shelf-view:hover { color: var(--accent); border-color: #159b8166; }
+.exit-shelf-view[hidden] { display: none; }
+.level-view-info { position: absolute; z-index: 4; top: 130px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); padding: 8px 12px; border: 1px solid #dfe5e9; border-radius: 8px; color: #53616e; background: rgba(255,255,255,.94); box-shadow: 0 4px 14px #24364418; font-size: 10px; text-align: center; pointer-events: none; }
+.level-view-info[hidden] { display: none; }
 .topbar { position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 72px; padding: 0 30px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(69, 87, 102, .09); background: rgba(255,255,255,.68); backdrop-filter: blur(12px); pointer-events: none; }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: #25313d; font: 700 16px 'Manrope', sans-serif; letter-spacing: -.4px; pointer-events: auto; }
 .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; color: white; background: #159b81; font-size: 17px; }
@@ -88,6 +93,8 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
   .workspace-tag { font-size: 10px; }
   .settings-panel { top: 73px; right: 12px; width: min(292px, calc(100vw - 24px)); }
   .axis-legend { top: auto; bottom: 76px; left: 16px; }
+  .exit-shelf-view { top: 70px; max-width: calc(100vw - 24px); white-space: nowrap; }
+  .level-view-info { top: 110px; }
   .canvas-hint { left: 12px; bottom: 16px; padding: 8px; font-size: 9px; }
   .canvas-footer { right: 12px; bottom: 15px; gap: 8px; font-size: 9px; }
   .text-button { padding: 7px; font-size: 9px; }
@@ -110,9 +117,10 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
 .shelf-hint { margin: 11px 0; color: #778491; font-size: 10px; line-height: 1.5; }
 .shelf-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .shelf-fields label { color: #596774; font-size: 10px; font-weight: 600; }
+.shelf-fields .shelf-name-field { grid-column: 1 / -1; }
 .shelf-fields input { width: 100%; height: 34px; margin-top: 5px; padding: 0 8px; border: 1px solid #dce3e7; border-radius: 6px; outline: none; color: #25313d; background: #fbfcfd; font-size: 12px; }
 .shelf-fields input:focus { border-color: #159b8199; box-shadow: 0 0 0 2px #159b8112; }
-.shelf-fields input:disabled { color: #9aa4ab; background: #f3f5f6; }
+.shelf-fields input:disabled, .shelf-fields input[readonly] { color: #596774; background: #f3f5f6; }
 .shelf-actions { display: flex; gap: 7px; margin-top: 12px; }
 .shelf-actions button { min-height: 32px; padding: 0 9px; border: 1px solid #dce3e7; border-radius: 6px; color: #53616e; background: #fff; font-size: 10px; cursor: pointer; }
 .shelf-actions button:disabled { opacity: .45; cursor: default; }
