@@ -8,12 +8,21 @@ const areaFormula = document.getElementById('areaFormula');
 const settingsPanel = document.getElementById('settingsPanel');
 
 const view = { angle: -0.68, elevation: 0.83, zoom: 1, dragging: false, panning: false, panX: 0, panY: 0, lastX: 0, lastY: 0 };
-let length = 12;
-let width = 8;
+let targetZoom = view.zoom;
+let zoomFrame = null;
+let targetAngle = view.angle;
+let targetElevation = view.elevation;
+let cameraFrame = null;
+let length = 7;
+let width = 6;
 let wallHeight = 3;
 let pixelRatio = 1;
 
 const shelves = [];
+let person = null;
+const personPointer = { dragging: false, lastX: 0, lastY: 0 };
+const shelfLevelPointer = { draggingIndex: null, lastY: 0 };
+let selectedShelfLevelIndex = null;
 let selectedShelfId = null;
 let hoveredShelfId = null;
 let hoveredLevelIndex = null;
@@ -22,6 +31,9 @@ let focusedShelfId = null;
 let focusedLevelIndex = null;
 let focusedCameraAngle = 0;
 let focusedCameraElevation = 0.04;
+let targetFocusedCameraAngle = focusedCameraAngle;
+let targetFocusedCameraElevation = focusedCameraElevation;
+let focusedCameraFrame = null;
 const exitShelfViewButton = document.getElementById('exitShelfView');
 const levelViewInfo = document.getElementById('levelViewInfo');
 const WALL_CLEARANCE = 0.02;
@@ -36,6 +48,7 @@ const shelfInputs = {
 };
 const shelfPanel = document.getElementById('shelfPanel');
 const shelfLockButton = document.getElementById('shelfLockButton');
+const duplicateShelfButton = document.getElementById('duplicateShelfButton');
 const shelfNameInput = document.getElementById('shelfName');
 const shelfIdentifierInput = document.getElementById('shelfIdentifier');
 
@@ -117,8 +130,51 @@ function shelfCorners(shelf, y = 0) {
 }
 
 function shelfLevelY(shelf, level) {
+  if (Array.isArray(shelf.levelPositions) && shelf.levelPositions.length === shelf.levels) {
+    return shelf.levelPositions[level] * shelf.height;
+  }
   if (shelf.levels === 1) return Math.min(0.12, shelf.height / 2);
   return 0.08 + (shelf.height - 0.16) * level / (shelf.levels - 1);
+}
+
+function ensureShelfLevelPositions(shelf) {
+  if (Array.isArray(shelf.levelPositions) && shelf.levelPositions.length === shelf.levels) return;
+  shelf.levelPositions = Array.from({ length: shelf.levels }, (_, index) => {
+    const y = shelf.levels === 1
+      ? Math.min(0.12, shelf.height / 2)
+      : 0.08 + (shelf.height - 0.16) * index / (shelf.levels - 1);
+    return y / shelf.height;
+  });
+}
+
+function moveShelfLevel(shelf, level, deltaY) {
+  ensureShelfLevelPositions(shelf);
+  const originalY = shelf.levelPositions[level] * shelf.height;
+  const camera = currentCamera;
+  if (!camera) return;
+  const center = project3D(shelf.x, originalY, shelf.z, camera);
+  const pixelsPerMeter = camera.focal / center.depth * Math.max(0.1, Math.cos(camera.elevation));
+  const gap = Math.min(0.08, Math.max(0.005, (shelf.height - 0.16) / Math.max(1, shelf.levels - 1) * 0.5));
+  const minY = level > 0 ? shelf.levelPositions[level - 1] * shelf.height + gap : 0.08;
+  const maxY = level < shelf.levels - 1 ? shelf.levelPositions[level + 1] * shelf.height - gap : shelf.height - 0.08;
+  const nextY = Math.max(minY, Math.min(maxY, originalY - deltaY / pixelsPerMeter));
+  shelf.levelPositions[level] = nextY / shelf.height;
+}
+
+function deleteShelfLevel(shelf, level) {
+  if (!shelf || shelf.locked || level === null || level < 0 || level >= shelf.levels) return;
+  if (shelf.levels <= 1) {
+    document.getElementById('shelfSelectionHint').textContent = 'La repisa debe conservar al menos un piso.';
+    return;
+  }
+  ensureShelfLevelPositions(shelf);
+  shelf.levelPositions.splice(level, 1);
+  shelf.levels--;
+  selectedShelfLevelIndex = null;
+  shelfLevelPointer.draggingIndex = null;
+  document.getElementById('shelfSelectionHint').textContent = 'Piso eliminado. Los pisos restantes conservan su posición.';
+  syncShelfPanel();
+  draw();
 }
 
 function shelfBounds(shelf) {
@@ -223,9 +279,10 @@ function drawShelves(camera) {
     const outline = '#078d75';
     polygon(face.points, face.fill, highlighted ? outline : 'rgba(55,78,72,.48)', highlighted ? 1.8 : 0.7);
   });
-  if (focusedShelfId !== null && hoveredLevelIndex !== null) {
+  if (focusedShelfId !== null) {
     const shelf = shelves.find(item => item.id === focusedShelfId);
-    if (shelf) drawShelfLevelOutline(shelf, hoveredLevelIndex, camera);
+    if (shelf && selectedShelfLevelIndex !== null) drawShelfLevelOutline(shelf, selectedShelfLevelIndex, camera);
+    else if (shelf && hoveredLevelIndex !== null) drawShelfLevelOutline(shelf, hoveredLevelIndex, camera);
   }
 }
 
@@ -279,7 +336,8 @@ function drawShelfLevelSurface(shelf, level, camera) {
     drawLine(point(-shelf.length / 2, z), point(shelf.length / 2, z), major ? 'rgba(43,91,77,.30)' : 'rgba(43,91,77,.13)', major ? 1 : 0.6);
   }
   ctx.restore();
-  polygon(corners, null, hoveredLevelIndex === level ? '#078d75' : '#718a80', hoveredLevelIndex === level ? 2 : 1.5);
+  const highlighted = selectedShelfLevelIndex === level || hoveredLevelIndex === level;
+  polygon(corners, null, highlighted ? '#078d75' : '#718a80', selectedShelfLevelIndex === level ? 2.5 : highlighted ? 2 : 1.5);
 }
 
 function pointInPolygon(x, y, points) {
@@ -411,9 +469,67 @@ function draw() {
 
   drawWalls(camera);
   drawShelves(camera);
+  if (person) drawPerson(camera);
   polygon(corners, null, '#71828d', 1.5);
   drawDimensionLabel(project(length / 2, 0, camera), `${formatNumber(length)} m`, w, h);
   drawDimensionLabel(project(0, width / 2, camera), `${formatNumber(width)} m`, w, h);
+}
+
+function drawPerson(camera) {
+  const lateral = (offset, y) => project3D(
+    person.x + offset * Math.cos(camera.angle),
+    y,
+    person.z - offset * Math.sin(camera.angle),
+    camera
+  );
+  const segment = (start, end, color, width) => {
+    const a = lateral(start[0], start[1]);
+    const b = lateral(end[0], end[1]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * camera.focal / ((a.depth + b.depth) / 2);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  };
+
+  // A compact, front-facing stick figure scaled to 1.80 m.
+  segment([-0.07, 0.98], [-0.11, 0.53], '#34495e', 0.13);
+  segment([-0.11, 0.53], [-0.15, 0.06], '#34495e', 0.105);
+  segment([0.07, 0.98], [0.11, 0.53], '#34495e', 0.13);
+  segment([0.11, 0.53], [0.15, 0.06], '#34495e', 0.105);
+  segment([0, 1.43], [0, 0.96], '#159b81', 0.28);
+  segment([0, 1.43], [-0.22, 1.32], '#159b81', 0.085);
+  segment([-0.22, 1.32], [-0.25, 1.14], '#159b81', 0.07);
+  segment([0, 1.43], [0.22, 1.32], '#159b81', 0.085);
+  segment([0.22, 1.32], [0.25, 1.14], '#159b81', 0.07);
+
+  const head = lateral(0, 1.67);
+  const headRadius = 0.12 * camera.focal / head.depth;
+  ctx.beginPath();
+  ctx.arc(head.x, head.y, Math.max(3, headRadius), 0, Math.PI * 2);
+  ctx.fillStyle = '#e5b995';
+  ctx.fill();
+  ctx.lineWidth = Math.max(1, 0.025 * camera.focal / head.depth);
+  ctx.strokeStyle = '#34495e';
+  ctx.stroke();
+
+  const labelY = head.y - headRadius - 8;
+  ctx.font = '600 10px DM Sans, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const labelWidth = ctx.measureText('1,80 m').width + 12;
+  ctx.fillStyle = 'rgba(255,255,255,.94)';
+  ctx.strokeStyle = 'rgba(52,73,94,.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(head.x - labelWidth / 2, labelY - 9, labelWidth, 18, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#40505c';
+  ctx.fillText('1,80 m', head.x, labelY);
 }
 
 function drawDimensionLabel(point, label, w, h) {
@@ -470,10 +586,14 @@ function createCamera(w, h) {
 function enterShelfView(shelf) {
   focusedShelfId = shelf.id;
   focusedLevelIndex = null;
+  selectedShelfLevelIndex = null;
   hoveredLevelIndex = null;
   focusedCameraAngle = -shelf.rotation * Math.PI / 180;
   focusedCameraElevation = 0.04;
+  targetFocusedCameraAngle = focusedCameraAngle;
+  targetFocusedCameraElevation = focusedCameraElevation;
   view.zoom = 1;
+  targetZoom = 1;
   exitShelfViewButton.textContent = '← Volver al plano de bodega';
   exitShelfViewButton.hidden = false;
   levelViewInfo.hidden = true;
@@ -483,10 +603,14 @@ function enterShelfView(shelf) {
 function enterShelfLevelView(shelf, level) {
   focusedShelfId = shelf.id;
   focusedLevelIndex = level;
+  selectedShelfLevelIndex = null;
   hoveredLevelIndex = null;
   focusedCameraAngle = -shelf.rotation * Math.PI / 180;
   focusedCameraElevation = 1.35;
+  targetFocusedCameraAngle = focusedCameraAngle;
+  targetFocusedCameraElevation = focusedCameraElevation;
   view.zoom = 1;
+  targetZoom = 1;
   const spacing = shelf.levels > 1 ? `${formatNumber((shelf.height - 0.16) / (shelf.levels - 1))} m` : 'no aplica';
   levelViewInfo.textContent = `Piso ${level + 1} de ${shelf.levels} · ${formatNumber(shelf.length)} × ${formatNumber(shelf.width)} m · Separación vertical: ${spacing}`;
   levelViewInfo.hidden = false;
@@ -496,6 +620,8 @@ function enterShelfLevelView(shelf, level) {
 }
 
 function exitShelfView() {
+  selectedShelfLevelIndex = null;
+  shelfLevelPointer.draggingIndex = null;
   if (focusedLevelIndex !== null) {
     focusedLevelIndex = null;
     levelViewInfo.hidden = true;
@@ -505,6 +631,7 @@ function exitShelfView() {
     exitShelfViewButton.hidden = true;
   }
   view.zoom = 1;
+  targetZoom = 1;
   draw();
 }
 
@@ -513,7 +640,10 @@ exitShelfViewButton.addEventListener('click', exitShelfView);
 function resetView() {
   view.angle = -0.68;
   view.elevation = 0.83;
+  targetAngle = view.angle;
+  targetElevation = view.elevation;
   view.zoom = 1;
+  targetZoom = 1;
   view.panX = 0;
   view.panY = 0;
   draw();
@@ -535,14 +665,16 @@ canvas.addEventListener('pointermove', (event) => {
   view.lastX = event.clientX;
   view.lastY = event.clientY;
   if (focusedShelfId !== null) {
-    focusedCameraAngle -= deltaX * 0.008;
-    focusedCameraElevation = Math.max(-0.45, Math.min(Math.PI / 2, focusedCameraElevation + deltaY * 0.006));
+    targetFocusedCameraAngle -= deltaX * 0.004;
+    targetFocusedCameraElevation = Math.max(-0.45, Math.min(Math.PI / 2, targetFocusedCameraElevation + deltaY * 0.003));
+    if (focusedCameraFrame === null) focusedCameraFrame = requestAnimationFrame(animateFocusedCamera);
   } else if (view.panning) {
     view.panX += deltaX;
     view.panY += deltaY;
   } else {
-    view.angle -= deltaX * 0.008;
-    view.elevation = Math.max(0, Math.min(Math.PI / 2, view.elevation + deltaY * 0.006));
+    targetAngle -= deltaX * 0.004;
+    targetElevation = Math.max(0, Math.min(Math.PI / 2, targetElevation + deltaY * 0.003));
+    if (cameraFrame === null) cameraFrame = requestAnimationFrame(animateCamera);
   }
   draw();
 });
@@ -554,10 +686,55 @@ canvas.addEventListener('pointerup', stopDragging);
 canvas.addEventListener('pointercancel', stopDragging);
 canvas.addEventListener('lostpointercapture', stopDragging);
 canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+function animateZoom() {
+  const difference = targetZoom - view.zoom;
+  if (Math.abs(difference) < 0.001) {
+    view.zoom = targetZoom;
+    zoomFrame = null;
+    draw();
+    return;
+  }
+  view.zoom += difference * 0.18;
+  draw();
+  zoomFrame = requestAnimationFrame(animateZoom);
+}
+
+function animateCamera() {
+  const angleDifference = targetAngle - view.angle;
+  const elevationDifference = targetElevation - view.elevation;
+  if (Math.abs(angleDifference) < 0.001 && Math.abs(elevationDifference) < 0.001) {
+    view.angle = targetAngle;
+    view.elevation = targetElevation;
+    cameraFrame = null;
+    draw();
+    return;
+  }
+  view.angle += angleDifference * 0.055;
+  view.elevation += elevationDifference * 0.055;
+  draw();
+  cameraFrame = requestAnimationFrame(animateCamera);
+}
+
+function animateFocusedCamera() {
+  const angleDifference = targetFocusedCameraAngle - focusedCameraAngle;
+  const elevationDifference = targetFocusedCameraElevation - focusedCameraElevation;
+  if (Math.abs(angleDifference) < 0.001 && Math.abs(elevationDifference) < 0.001) {
+    focusedCameraAngle = targetFocusedCameraAngle;
+    focusedCameraElevation = targetFocusedCameraElevation;
+    focusedCameraFrame = null;
+    draw();
+    return;
+  }
+  focusedCameraAngle += angleDifference * 0.055;
+  focusedCameraElevation += elevationDifference * 0.055;
+  draw();
+  focusedCameraFrame = requestAnimationFrame(animateFocusedCamera);
+}
+
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault();
-  view.zoom = Math.max(0.5, Math.min(6, view.zoom * (event.deltaY < 0 ? 1.12 : 0.89)));
-  draw();
+  targetZoom = Math.max(0.5, Math.min(12, targetZoom * (event.deltaY < 0 ? 1.12 : 0.89)));
+  if (zoomFrame === null) zoomFrame = requestAnimationFrame(animateZoom);
 }, { passive: false });
 
 lengthInput.addEventListener('input', updateDimensions);
@@ -570,12 +747,6 @@ document.getElementById('resetView').addEventListener('click', resetView);
 document.getElementById('minimizePanel').addEventListener('click', () => {
   settingsPanel.classList.toggle('is-minimized');
   document.getElementById('minimizePanel').setAttribute('aria-label', settingsPanel.classList.contains('is-minimized') ? 'Restaurar configuración' : 'Minimizar configuración');
-});
-document.getElementById('maximizePanel').addEventListener('click', () => {
-  const maximized = settingsPanel.classList.toggle('is-maximized');
-  document.getElementById('maximizePanel').setAttribute('aria-label', maximized ? 'Restaurar tamaño de configuración' : 'Maximizar configuración');
-  document.getElementById('maximizePanel').title = maximized ? 'Restaurar tamaño' : 'Maximizar';
-  requestAnimationFrame(resizeCanvas);
 });
 if ('ResizeObserver' in window) new ResizeObserver(resizeCanvas).observe(document.querySelector('.app-shell'));
 window.addEventListener('resize', resizeCanvas);
@@ -595,6 +766,7 @@ function syncShelfPanel() {
   document.getElementById('rotateShelfRight').disabled = !shelf || shelf.locked;
   document.getElementById('deleteShelf').disabled = !shelf || shelf.locked;
   shelfLockButton.hidden = !shelf;
+  duplicateShelfButton.hidden = !shelf;
   shelfLockButton.classList.toggle('is-locked', Boolean(shelf && shelf.locked));
   shelfLockButton.classList.toggle('is-unlocked', Boolean(shelf && !shelf.locked));
   shelfNameInput.value = shelf ? shelf.name : '';
@@ -608,12 +780,12 @@ function syncShelfPanel() {
     ? `${shelf.name} · Repisas creadas: ${shelves.length} · Giro: ${formatNumber(shelf.rotation)}°`
     : 'Selecciona una repisa en el plano para editarla.';
   if (shelf) {
-    shelfInputs.length.value = shelf.length;
-    shelfInputs.width.value = shelf.width;
-    shelfInputs.height.value = shelf.height;
-    shelfInputs.levels.value = shelf.levels;
-    shelfInputs.x.value = Number(shelf.x.toFixed(2));
-    shelfInputs.z.value = Number(shelf.z.toFixed(2));
+    if (document.activeElement !== shelfInputs.length) shelfInputs.length.value = Math.round(shelf.length * 100);
+    if (document.activeElement !== shelfInputs.width) shelfInputs.width.value = Math.round(shelf.width * 100);
+    if (document.activeElement !== shelfInputs.height) shelfInputs.height.value = Math.round(shelf.height * 100);
+    if (document.activeElement !== shelfInputs.levels) shelfInputs.levels.value = shelf.levels;
+    if (document.activeElement !== shelfInputs.x) shelfInputs.x.value = Number(shelf.x.toFixed(2));
+    if (document.activeElement !== shelfInputs.z) shelfInputs.z.value = Number(shelf.z.toFixed(2));
   }
 }
 
@@ -635,11 +807,24 @@ function updateShelfLockButtonPosition() {
   const shelf = selectedShelf();
   if (!shelf || !currentCamera) {
     shelfLockButton.hidden = true;
+    duplicateShelfButton.hidden = true;
     return;
   }
   const anchor = project3D(shelf.x, shelf.height + 0.25, shelf.z, currentCamera);
   shelfLockButton.style.left = `${anchor.x}px`;
   shelfLockButton.style.top = `${anchor.y}px`;
+  duplicateShelfButton.hidden = focusedShelfId !== null;
+  duplicateShelfButton.style.left = `${anchor.x + 42}px`;
+  duplicateShelfButton.style.top = `${anchor.y}px`;
+}
+
+function findPersonAt(x, y) {
+  if (!person || !currentCamera || focusedShelfId !== null) return false;
+  const head = project3D(person.x, 1.67, person.z, currentCamera);
+  const feet = project3D(person.x, 0, person.z, currentCamera);
+  const scale = currentCamera.focal / head.depth;
+  const radius = Math.max(15, 0.36 * scale);
+  return Math.abs(x - head.x) <= radius && y >= head.y - radius && y <= feet.y + 8;
 }
 
 function findShelfAt(x, y) {
@@ -662,7 +847,7 @@ function findShelfAt(x, y) {
 }
 
 canvas.addEventListener('pointermove', event => {
-  if (event.pointerType !== 'mouse' || shelfPointer.draggingId !== null) return;
+  if (event.pointerType !== 'mouse' || shelfPointer.draggingId !== null || shelfLevelPointer.draggingIndex !== null) return;
   if (view.dragging || view.panning) {
     if (hoveredShelfId !== null || hoveredLevelIndex !== null) {
       hoveredShelfId = null;
@@ -777,6 +962,22 @@ shelfNameInput.addEventListener('input', () => {
   document.getElementById('shelfSelectionHint').textContent = `${shelf.name} · Repisas creadas: ${shelves.length} · Giro: ${formatNumber(shelf.rotation)}°`;
 });
 document.getElementById('addShelf').addEventListener('click', createShelf);
+const addPersonButton = document.getElementById('addPerson');
+const removePersonButton = document.getElementById('removePerson');
+addPersonButton.addEventListener('click', () => {
+  if (person) return;
+  person = { x: length / 2, z: width / 2 };
+  addPersonButton.disabled = true;
+  removePersonButton.disabled = false;
+  draw();
+});
+removePersonButton.addEventListener('click', () => {
+  person = null;
+  personPointer.dragging = false;
+  addPersonButton.disabled = false;
+  removePersonButton.disabled = true;
+  draw();
+});
 document.getElementById('toggleShelfPanel').addEventListener('click', event => {
   const minimized = shelfPanel.classList.toggle('is-minimized');
   event.currentTarget.setAttribute('aria-label', minimized ? 'Restaurar repisas' : 'Minimizar repisas');
@@ -801,6 +1002,77 @@ shelfLockButton.addEventListener('click', () => {
   draw();
 });
 
+duplicateShelfButton.addEventListener('click', () => {
+  const source = selectedShelf();
+  if (!source) return;
+
+  const duplicate = {
+    id: nextShelfId,
+    name: `${source.name} copia`,
+    identifier: `A${nextShelfId}`,
+    length: source.length,
+    width: source.width,
+    height: source.height,
+    levels: source.levels,
+    levelPositions: Array.isArray(source.levelPositions) ? [...source.levelPositions] : undefined,
+    x: source.x,
+    z: source.z,
+    rotation: source.rotation
+  };
+  if (!shelfFitsRoom(duplicate)) {
+    document.getElementById('shelfSelectionHint').textContent = 'La repisa no cabe en el espacio disponible de la bodega.';
+    return;
+  }
+
+  const step = 0.5;
+  let placed = false;
+  const maxRing = Math.ceil(Math.max(length, width) / step);
+  for (let ring = 1; ring <= maxRing && !placed; ring++) {
+    for (let dx = -ring; dx <= ring && !placed; dx++) {
+      for (const dz of [-ring, ring]) {
+        duplicate.x = source.x + dx * step;
+        duplicate.z = source.z + dz * step;
+        keepShelfOnFloor(duplicate);
+        if (!hasShelfCollision(duplicate)) { placed = true; break; }
+      }
+    }
+    for (let dz = -ring + 1; dz < ring && !placed; dz++) {
+      for (const dx of [-ring, ring]) {
+        duplicate.x = source.x + dx * step;
+        duplicate.z = source.z + dz * step;
+        keepShelfOnFloor(duplicate);
+        if (!hasShelfCollision(duplicate)) { placed = true; break; }
+      }
+    }
+  }
+  if (!placed) {
+    document.getElementById('shelfSelectionHint').textContent = 'No hay espacio libre para duplicar esta repisa.';
+    return;
+  }
+
+  const insertedId = source.id + 1;
+  shelves.forEach(shelf => {
+    if (shelf.id < insertedId) return;
+    const oldId = shelf.id;
+    const oldDefaultName = `Repisa ${String(oldId).padStart(2, '0')}`;
+    shelf.id++;
+    shelf.identifier = `A${shelf.id}`;
+    if (shelf.name === oldDefaultName) shelf.name = `Repisa ${String(shelf.id).padStart(2, '0')}`;
+  });
+  [selectedShelfId, hoveredShelfId, focusedShelfId, shelfPointer.draggingId].forEach((id, index, ids) => {
+    if (id !== null && id >= insertedId) ids[index] = id + 1;
+  });
+  duplicate.id = insertedId;
+  duplicate.name = `Repisa ${String(insertedId).padStart(2, '0')}`;
+  duplicate.identifier = `A${insertedId}`;
+  nextShelfId++;
+  shelves.push(duplicate);
+  selectedShelfId = duplicate.id;
+  syncShelfPanel();
+  draw();
+  animateShelfDrop(duplicate);
+});
+
 Object.entries(shelfInputs).forEach(([key, input]) => {
   input.addEventListener('input', () => {
     const shelf = selectedShelf();
@@ -808,8 +1080,8 @@ Object.entries(shelfInputs).forEach(([key, input]) => {
     const value = Number(input.value);
     if (!Number.isFinite(value)) return;
     const candidate = { ...shelf };
-    if (key === 'length' || key === 'width') candidate[key] = Math.max(0.5, Math.min(100, value));
-    else if (key === 'height') candidate.height = Math.max(0.5, Math.min(30, value));
+    if (key === 'length' || key === 'width') candidate[key] = Math.max(0.5, Math.min(100, value / 100));
+    else if (key === 'height') candidate.height = Math.max(0.5, Math.min(30, value / 100));
     else if (key === 'levels') candidate.levels = Math.max(1, Math.min(20, Math.round(value)));
     else candidate[key] = value;
     if (!shelfFitsRoom(candidate)) {
@@ -876,6 +1148,30 @@ canvas.addEventListener('pointerdown', event => {
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
+  if (focusedShelfId !== null) {
+    const focusedShelf = shelves.find(item => item.id === focusedShelfId);
+    const level = focusedShelf ? findLevelAt(focusedShelf, x, y) : null;
+    if (focusedShelf && level !== null) {
+      selectedShelfLevelIndex = level;
+      shelfLevelPointer.draggingIndex = focusedShelf.locked ? null : level;
+      shelfLevelPointer.lastY = y;
+      canvas.setPointerCapture(event.pointerId);
+      document.getElementById('shelfSelectionHint').textContent = `Piso ${level + 1} seleccionado · Arrástralo para moverlo o pulsa Suprimir para eliminarlo.`;
+      draw();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+  }
+  if (findPersonAt(x, y)) {
+    personPointer.dragging = true;
+    personPointer.lastX = x;
+    personPointer.lastY = y;
+    canvas.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
   const shelf = findShelfAt(x, y);
   if (!shelf) {
     selectedShelfId = null;
@@ -896,6 +1192,34 @@ canvas.addEventListener('pointerdown', event => {
   draw();
 }, true);
 canvas.addEventListener('pointermove', event => {
+  if (shelfLevelPointer.draggingIndex !== null && focusedShelfId !== null) {
+    const shelf = shelves.find(item => item.id === focusedShelfId);
+    if (shelf) {
+      const rect = canvas.getBoundingClientRect();
+      const y = event.clientY - rect.top;
+      moveShelfLevel(shelf, shelfLevelPointer.draggingIndex, y - shelfLevelPointer.lastY);
+      shelfLevelPointer.lastY = y;
+      draw();
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
+  if (personPointer.dragging && person) {
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const delta = screenDeltaToWorld(person, x - personPointer.lastX, y - personPointer.lastY);
+    const margin = 0.28;
+    person.x = Math.max(margin, Math.min(length - margin, person.x + delta.x));
+    person.z = Math.max(margin, Math.min(width - margin, person.z + delta.z));
+    personPointer.lastX = x;
+    personPointer.lastY = y;
+    draw();
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
   if (shelfPointer.draggingId === null) return;
   const shelf = shelves.find(item => item.id === shelfPointer.draggingId);
   if (!shelf) return;
@@ -911,7 +1235,7 @@ canvas.addEventListener('pointermove', event => {
   event.preventDefault();
   event.stopImmediatePropagation();
 }, true);
-function endShelfDrag() { shelfPointer.draggingId = null; }
+function endShelfDrag() { shelfPointer.draggingId = null; personPointer.dragging = false; shelfLevelPointer.draggingIndex = null; }
 canvas.addEventListener('pointerup', endShelfDrag, true);
 canvas.addEventListener('pointercancel', endShelfDrag, true);
 
@@ -922,6 +1246,11 @@ function isShelfInputFocused() {
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && focusedShelfId !== null) {
     exitShelfView();
+    return;
+  }
+  if (event.key === 'Delete' && selectedShelfLevelIndex !== null && focusedShelfId !== null) {
+    event.preventDefault();
+    deleteShelfLevel(shelves.find(item => item.id === focusedShelfId), selectedShelfLevelIndex);
     return;
   }
   const shelf = selectedShelf();

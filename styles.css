@@ -25,6 +25,9 @@ button, input { font: inherit; }
 .shelf-lock-button.is-locked { border-color: #d94343; color: #c83232; background: #fff0f0; }
 .shelf-lock-button.is-locked:hover { border-color: #bd2929; background: #ffe3e3; }
 .shelf-lock-button[hidden] { display: none; }
+.shelf-duplicate-button { position: absolute; z-index: 4; width: 34px; height: 34px; padding: 0; transform: translate(-50%, -50%); border: 1px solid #159b8144; border-radius: 9px; color: #078d75; background: rgba(255,255,255,.96); box-shadow: 0 4px 14px #24364424; font-size: 20px; line-height: 1; cursor: pointer; }
+.shelf-duplicate-button:hover { border-color: #159b81; background: #eaf7f3; }
+.shelf-duplicate-button[hidden] { display: none; }
 .exit-shelf-view { position: absolute; z-index: 4; top: 88px; left: 50%; transform: translateX(-50%); padding: 9px 13px; border: 1px solid #dfe5e9; border-radius: 8px; color: #40505c; background: rgba(255,255,255,.94); box-shadow: 0 4px 14px #24364418; font-size: 11px; cursor: pointer; }
 .exit-shelf-view:hover { color: var(--accent); border-color: #159b8166; }
 .exit-shelf-view[hidden] { display: none; }
@@ -114,6 +117,11 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
 .shelf-content { padding-top: 17px; }
 .add-shelf-button { width: 100%; min-height: 38px; border: 1px solid #159b8144; border-radius: 7px; color: #087e69; background: #eaf7f3; font-size: 12px; font-weight: 700; cursor: pointer; }
 .add-shelf-button:hover { background: #def2ec; }
+.person-controls { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 9px; }
+.add-person-button, .remove-person-button { width: 100%; min-height: 34px; padding: 0 8px; border: 1px solid #dce3e7; border-radius: 7px; color: #53616e; background: #fff; font-size: 10px; cursor: pointer; }
+.add-person-button { border-color: #159b8144; color: #087e69; background: #f4fbf9; font-weight: 700; }
+.add-person-button:hover { background: #eaf7f3; }
+.remove-person-button:disabled { opacity: .45; cursor: default; }
 .shelf-hint { margin: 11px 0; color: #778491; font-size: 10px; line-height: 1.5; }
 .shelf-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .shelf-fields label { color: #596774; font-size: 10px; font-weight: 600; }
