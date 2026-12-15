@@ -1,98 +1,101 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f5f7f8" />
-    <title>Bodega virtual | Plano 3D</title>
-    <link rel="stylesheet" href="styles.css" />
-  </head>
-  <body>
-    <main class="app-shell">
-      <canvas id="floorCanvas" aria-label="Plano 3D interactivo de la bodega" role="img"></canvas>
-      <button type="button" id="shelfLockButton" class="shelf-lock-button" aria-label="Fijar repisa" title="Fijar repisa" hidden>🔒</button>
-      <button type="button" id="duplicateShelfButton" class="shelf-duplicate-button" aria-label="Duplicar repisa" title="Duplicar repisa" hidden>＋</button>
-      <button type="button" id="exitShelfView" class="exit-shelf-view" hidden>← Volver al plano de bodega</button>
-      <div id="levelViewInfo" class="level-view-info" role="status" hidden></div>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Editor de bodega</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main class="app-shell">
+    <canvas id="floorCanvas" aria-label="Plano interactivo de la bodega"></canvas>
 
-      <header class="topbar">
-        <a class="brand" href="#" aria-label="Bodega virtual, inicio">
-          <span class="brand-mark" aria-hidden="true">B</span>
-          <span>Bodega<span class="brand-light"> virtual</span></span>
-        </a>
-        <span class="workspace-tag"><span class="status-dot"></span> Editor de espacio</span>
-      </header>
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Editor de bodega"><span class="brand-mark">▦</span><span>Bodega<span class="brand-light"> · Editor</span></span></a>
+      <div class="warehouse-actions">
+        <span class="warehouse-actions-label">Archivo de bodega</span>
+        <button type="button" id="exportWarehouse" class="export-warehouse-button">↓ Guardar</button>
+        <button type="button" id="importWarehouse" class="export-warehouse-button">↑ Cargar</button>
+        <input type="file" id="warehouseFileInput" accept=".json,application/json" hidden />
+      </div>
+      <span class="workspace-tag"><span class="status-dot"></span> Editor de espacio</span>
+    </header>
 
-      <div class="canvas-hint"><span class="mouse-icon">↗</span> Arrastra para rotar <span class="hint-divider">·</span> Rueda para acercar</div>
-      <div class="axis-legend" aria-hidden="true"><span><i class="axis-x"></i> X</span><span><i class="axis-z"></i> Z</span></div>
-      <div class="canvas-footer"><span><span class="grid-icon">▦</span> Cuadrícula de 1 m</span><button type="button" id="resetView" class="text-button">Restablecer vista <span aria-hidden="true">↺</span></button></div>
+    <div class="canvas-hint"><span class="mouse-icon">↗</span> Arrastra para rotar <span class="hint-divider">·</span> Rueda para acercar</div>
+    <div class="axis-legend" aria-hidden="true"><span><i class="axis-x"></i> X</span><span><i class="axis-z"></i> Z</span></div>
+    <button type="button" id="exitShelfView" class="exit-shelf-view" hidden>← Volver al plano de bodega</button>
+    <div id="levelViewInfo" class="level-view-info" hidden></div>
+    <div class="canvas-footer">
+      <span><span class="grid-icon">▦</span> Cuadrícula de 1 m</span>
+      <button type="button" id="toggleRulers" class="text-button ruler-toggle-button" aria-pressed="false">Mostrar reglones</button>
+      <button type="button" id="toggleCentimeters" class="text-button" aria-pressed="true">Ocultar cm</button>
+      <button type="button" id="markIntersection" class="text-button" disabled>Marcar cruce</button>
+      <button type="button" id="selectFloorArea" class="text-button delete-area-button" disabled hidden>Seleccionar área</button>
+      <button type="button" id="deleteFloorArea" class="text-button delete-area-button" disabled hidden>Eliminar sector</button>
+      <button type="button" id="resetView" class="text-button">Restablecer vista <span aria-hidden="true">↺</span></button>
+    </div>
+    <div id="floorEditStatus" class="floor-edit-status" role="status" hidden></div>
 
-      <aside class="settings-panel" id="settingsPanel" aria-label="Configuración de dimensiones">
-        <div class="settings-heading">
-          <span class="section-icon" aria-hidden="true">▤</span>
-          <div class="heading-copy"><h1>Dimensiones</h1><p>Medidas de tu bodega</p></div>
-          <div class="window-actions">
-            <button type="button" id="minimizePanel" class="window-button" aria-label="Minimizar configuración" title="Minimizar">−</button>
-          </div>
+    <aside class="settings-panel" id="settingsPanel" aria-label="Configuración de dimensiones">
+      <div class="settings-heading">
+        <span class="section-icon" aria-hidden="true">▤</span>
+        <div class="heading-copy"><h1>Dimensiones</h1><p>Medidas de tu bodega</p></div>
+        <div class="window-actions"><button type="button" id="minimizePanel" class="window-button" aria-label="Minimizar configuración" title="Minimizar">−</button></div>
+      </div>
+      <div class="panel-content">
+        <div class="measure-card"><label class="field-label" for="lengthInput">Largo <span>(eje X)</span></label><div class="input-wrap"><input id="lengthInput" type="number" min="1" max="100" step="0.1" value="9.6" inputmode="decimal" /><span>m</span></div></div>
+        <div class="measure-card"><label class="field-label" for="widthInput">Ancho <span>(eje Z)</span></label><div class="input-wrap"><input id="widthInput" type="number" min="1" max="100" step="0.1" value="6" inputmode="decimal" /><span>m</span></div></div>
+        <div class="measure-card"><label class="field-label" for="wallHeightInput">Altura de muros</label><div class="input-wrap"><input id="wallHeightInput" type="number" min="1" max="30" step="0.1" value="3" inputmode="decimal" /><span>m</span></div></div>
+        <div class="area-card"><div class="area-label"><span class="area-symbol">▧</span> Superficie disponible</div><div class="area-value"><span id="areaValue">57,6</span><span class="area-unit">m²</span></div><p id="areaFormula">9,6 × 6 m · superficie disponible</p></div>
+        <div class="settings-note"><span>ⓘ</span><p>Ajusta las dimensiones para visualizar el espacio de tu bodega.</p></div>
+      </div>
+      <div class="panel-bottom"><span class="save-dot"></span> Cambios guardados en esta sesión</div>
+    </aside>
+
+    <aside class="shelf-panel" id="shelfPanel" aria-label="Repisas">
+      <div class="shelf-heading">
+        <span class="section-icon" aria-hidden="true">▤</span>
+        <div class="heading-copy"><h2>Repisas</h2><p>Diseño y organización</p></div>
+        <button type="button" id="shelfLockButton" class="shelf-lock-button" hidden>🔒</button>
+        <button type="button" id="duplicateShelfButton" class="shelf-duplicate-button" aria-label="Duplicar repisa" title="Duplicar" hidden>＋</button>
+        <button type="button" id="toggleShelfPanel" class="window-button" aria-label="Minimizar repisas" title="Minimizar">−</button>
+      </div>
+      <div class="shelf-content">
+        <button type="button" id="addShelf" class="add-shelf-button">＋ Añadir repisa</button>
+        <div class="person-controls"><button type="button" id="addPerson" class="add-person-button">＋ Añadir persona de referencia</button><button type="button" id="removePerson" class="remove-person-button" disabled>Quitar persona</button></div>
+        <p id="shelfSelectionHint" class="shelf-hint">Selecciona una repisa en el plano para editarla.</p>
+        <div class="shelf-fields">
+          <label class="shelf-name-field">Nombre<input id="shelfName" type="text" disabled /></label>
+          <label>Identificador<input id="shelfIdentifier" type="text" readonly /></label>
+          <label>Largo (cm)<input id="shelfLength" type="number" min="50" max="10000" value="200" disabled /></label>
+          <label>Ancho (cm)<input id="shelfWidth" type="number" min="50" max="10000" value="80" disabled /></label>
+          <label>Alto (cm)<input id="shelfHeight" type="number" min="50" max="3000" value="200" disabled /></label>
+          <label>Pisos<input id="shelfLevels" type="number" min="1" max="20" value="3" disabled /></label>
+          <label>Posición X (m)<input id="shelfX" type="number" step="0.01" disabled /></label>
+          <label>Posición Z (m)<input id="shelfZ" type="number" step="0.01" disabled /></label>
         </div>
+        <div class="shelf-actions"><button type="button" id="rotateShelfLeft" disabled>↶ Girar</button><button type="button" id="rotateShelfRight" disabled>↷ Girar</button><button type="button" id="deleteShelf" class="delete-shelf" disabled>Eliminar</button></div>
+      </div>
+    </aside>
 
-        <div class="panel-content">
-          <div class="measure-card">
-            <label class="field-label" for="lengthInput">Largo <span>(eje X)</span></label>
-            <div class="input-wrap"><input id="lengthInput" type="number" min="1" max="100" step="0.5" value="7" inputmode="decimal" /><span>m</span></div>
-          </div>
-          <div class="measure-card">
-            <label class="field-label" for="widthInput">Ancho <span>(eje Z)</span></label>
-            <div class="input-wrap"><input id="widthInput" type="number" min="1" max="100" step="0.5" value="6" inputmode="decimal" /><span>m</span></div>
-          </div>
-          <div class="measure-card">
-            <label class="field-label" for="wallHeightInput">Altura de los muros</label>
-            <div class="input-wrap"><input id="wallHeightInput" type="number" min="1" max="30" step="0.5" value="3" inputmode="decimal" /><span>m</span></div>
-          </div>
-
-          <div class="area-card">
-            <div class="area-label"><span class="area-symbol">↗</span> Superficie total</div>
-            <div class="area-value"><span id="areaValue">42</span><span class="area-unit">m²</span></div>
-            <p id="areaFormula">7 m × 6 m</p>
-          </div>
-          <div class="settings-note"><span aria-hidden="true">ⓘ</span><p>Las medidas se expresan en metros. Cada cuadro representa <strong>1 m²</strong>.</p></div>
+    <button type="button" id="productLabelButton" class="product-label-button" aria-label="Mostrar etiqueta" title="Mostrar etiqueta" hidden>▤</button>
+    <aside id="productPanelWindow" class="product-panel-window" hidden>
+      <div class="product-panel-heading"><span class="section-icon" aria-hidden="true">▣</span><div class="heading-copy"><h2>Productos del piso</h2><p>Ubicación y dimensiones</p></div></div>
+      <div class="product-panel">
+        <p class="shelf-hint">Agrega productos al piso seleccionado.</p>
+        <div class="shelf-fields product-fields">
+          <label>Código<input id="productCode" type="text" disabled /></label>
+          <label>Nombre<input id="productName" type="text" disabled /></label>
+          <label>Color<input id="productColor" type="color" value="#2f80ed" disabled /></label>
+          <label>Largo (cm)<input id="productLength" type="number" min="1" value="30" /></label>
+          <label>Ancho (cm)<input id="productWidth" type="number" min="1" value="30" /></label>
+          <label>Alto (cm)<input id="productHeight" type="number" min="1" value="30" /></label>
         </div>
-        <div class="panel-bottom"><span class="save-dot"></span> Los cambios se reflejan en tiempo real</div>
-      </aside>
-
-      <aside class="shelf-panel" id="shelfPanel" aria-label="Configuración de repisas">
-        <div class="shelf-heading">
-          <span class="section-icon" aria-hidden="true">▥</span>
-          <div class="heading-copy"><h2>Repisas</h2><p>Organiza el espacio de tu bodega</p></div>
-          <button type="button" id="toggleShelfPanel" class="window-button" aria-label="Minimizar repisas" title="Minimizar">−</button>
-        </div>
-        <div class="shelf-content">
-          <button type="button" id="addShelf" class="add-shelf-button">＋ Agregar repisa</button>
-          <div class="person-controls">
-            <button type="button" id="addPerson" class="add-person-button">＋ Añadir referencia humana (1,80 m)</button>
-            <button type="button" id="removePerson" class="remove-person-button" disabled>Quitar persona</button>
-          </div>
-          <p class="shelf-hint">Arrastra a la persona para ubicarla dentro de la bodega.</p>
-          <p id="shelfSelectionHint" class="shelf-hint">Selecciona una repisa en el plano para editarla.</p>
-          <div class="shelf-fields">
-            <label class="shelf-name-field">Nombre<input id="shelfName" type="text" value="" disabled /></label>
-            <label>Identificador<input id="shelfIdentifier" type="text" value="" readonly /></label>
-            <label>Largo (X, cm)<input id="shelfLength" type="number" min="50" max="10000" step="1" value="200" disabled /></label>
-            <label>Ancho (Z, cm)<input id="shelfWidth" type="number" min="50" max="10000" step="1" value="80" disabled /></label>
-            <label>Alto (cm)<input id="shelfHeight" type="number" min="50" max="3000" step="1" value="200" disabled /></label>
-            <label>N.º de pisos<input id="shelfLevels" type="number" min="1" max="20" step="1" value="3" disabled /></label>
-            <label>Posición X<input id="shelfX" type="number" step="0.25" value="0" disabled /></label>
-            <label>Posición Z<input id="shelfZ" type="number" step="0.25" value="0" disabled /></label>
-          </div>
-          <div class="shelf-actions">
-            <button type="button" id="rotateShelfLeft" disabled title="Girar 90°">↶ 90°</button>
-            <button type="button" id="rotateShelfRight" disabled title="Girar 90°">↷ 90°</button>
-            <button type="button" id="deleteShelf" class="delete-shelf" disabled>Eliminar</button>
-          </div>
-          <p class="shelf-hint">Arrastra una repisa para ubicarla. Flechas: mover por X/Z · Q/E: girar 90°. Doble clic: vista frontal. En la vista de repisa, arrastra un piso para moverlo o selecciónalo y pulsa Suprimir para eliminarlo.</p>
-        </div>
-      </aside>
-    </main>
-    <script src="script.js"></script>
-  </body>
+        <div class="shelf-actions product-actions"><button type="button" id="addProduct" disabled>＋ Agregar producto</button><button type="button" id="deleteProduct" disabled>Eliminar</button></div>
+        <p id="productValidationMessage" class="product-validation"></p>
+      </div>
+    </aside>
+  </main>
+</body>
 </html>
