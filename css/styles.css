@@ -55,14 +55,14 @@ button, input { font: inherit; }
 .text-button:hover { color: var(--accent); border-color: #159b8166; }
 .text-button span { margin-left: 4px; font-size: 14px; }
  .ruler-toggle-button.is-active { color: #087e69; border-color: #159b8166; background: #f4fbf9; }
- .canvas-footer { gap: 9px; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 60px); }
- .text-button:disabled { opacity: .45; cursor: not-allowed; }
- .delete-area-button { color: #1b6fa5; border-color: #a9d7f0; }
- .floor-edit-status { position: absolute; z-index: 2; top: 88px; left: 50%; transform: translateX(-50%); max-width: min(560px, calc(100vw - 24px)); padding: 9px 13px; border: 1px solid #b6dff3; border-radius: 8px; color: #245a78; background: rgba(239,249,255,.96); box-shadow: 0 4px 14px #24364418; font-size: 11px; text-align: center; pointer-events: none; }
- .floor-edit-status[hidden] { display: none; }
-   #floorCanvas.floor-area-picking { cursor: crosshair; }
-  #floorCanvas.intersection-point-placing { cursor: crosshair; }
-  #floorCanvas.ruler-dragging { cursor: grabbing; }
+  .canvas-footer { gap: 9px; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 60px); }
+  .text-button:disabled { opacity: .45; cursor: not-allowed; }
+  .delete-area-button { color: #1b6fa5; border-color: #a9d7f0; }
+  .floor-edit-status { position: absolute; z-index: 2; top: 88px; left: 50%; transform: translateX(-50%); max-width: min(560px, calc(100vw - 24px)); padding: 9px 13px; border: 1px solid #b6dff3; border-radius: 8px; color: #245a78; background: rgba(239,249,255,.96); box-shadow: 0 4px 14px #24364418; font-size: 11px; text-align: center; pointer-events: none; }
+  .floor-edit-status[hidden] { display: none; }
+    #floorCanvas.floor-area-picking { cursor: crosshair; }
+   #floorCanvas.intersection-point-placing { cursor: crosshair; }
+   #floorCanvas.ruler-dragging { cursor: grabbing; }
 .settings-panel { position: absolute; z-index: 3; top: 94px; right: 26px; width: 292px; padding: 18px 19px 53px; border: 1px solid rgba(75, 94, 111, .17); border-radius: 13px; background: rgba(255,255,255,.93); box-shadow: 0 16px 48px #2436441c, 0 2px 8px #2436440b; backdrop-filter: blur(15px); transition: width .2s ease, height .2s ease, padding .2s ease; }
 .settings-heading { display: flex; align-items: center; gap: 10px; }
 .section-icon { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; border: 1px solid #159b812b; border-radius: 9px; color: var(--accent); background: #159b810b; font-size: 17px; }

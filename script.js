@@ -1,3 +1,20 @@
+import { createCamera as createViewCamera, screenDeltaToWorld as convertScreenDeltaToWorld } from './js/camera.js';
+import { drawLine as drawCanvasLine, polygon as drawCanvasPolygon, project3D as projectCanvasPoint } from './js/canvas.js';
+import { distanceToSegment, formatNumber, pointInPolygon, rulerTickStep } from './js/utils.js';
+import {
+  cellsInsideRegion as selectCellsInsideRegion,
+  floorAvailableArea as calculateFloorAvailableArea,
+  floorBoundaryEdges as calculateFloorBoundaryEdges,
+  floorCells as calculateFloorCells,
+  intersectionRegions as calculateIntersectionRegions,
+  regionAvailableArea as calculateRegionAvailableArea
+} from './js/floor.js';
+import { findProductPlacement, productCodeExists, productDimensionError, productFitsFloor, productOverlaps } from './js/products.js';
+import { setupWarehouseFileHandlers } from './js/warehouse-file.js';
+import { keepShelfOnFloor, shelfBounds, shelfCorners, shelfFitsRoom, shelfOverlapsArea, shelvesOverlap } from './js/shelves.js';
+import { findShelfPlacement, renumberShelvesForInsertion } from './js/shelf-manager.js';
+import { drawDimensionLabel, drawWarehouseFloor, drawWarehousePerson, drawWarehouseWalls } from './js/renderer.js';
+
 const canvas = document.getElementById('floorCanvas');
 const ctx = canvas.getContext('2d');
 const lengthInput = document.getElementById('lengthInput');
@@ -49,8 +66,6 @@ let markedIntersectionAxis = null;
 let hoveredRulerPoint = null;
 let pointPlacementMode = false;
 let floorAreaPicking = false;
-let floorAreaCameraTransition = null;
-let floorAreaCameraFrame = null;
 const intersectionPointer = { dragging: false, axis: null, lastX: 0, lastY: 0 };
 let hoveredFloorArea = null;
 let selectedFloorArea = null;
@@ -91,57 +106,24 @@ const addProductButton = document.getElementById('addProduct');
 const deleteProductButton = document.getElementById('deleteProduct');
 const productValidationMessage = document.getElementById('productValidationMessage');
 
-function formatNumber(value) {
-  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))).replace('.', ',');
-}
-
 function floorCells() {
-  const intersectionX = markedIntersection && markedIntersectionAxis === 'intersection'
-    ? [Math.max(0, Math.min(length, markedIntersection.x))]
-    : [];
-  const intersectionZ = markedIntersection && markedIntersectionAxis === 'intersection'
-    ? [Math.max(0, Math.min(width, markedIntersection.z))]
-    : [];
-  const xs = [...new Set([0, length, ...intersectionX, ...removedFloorAreas.flatMap(area => [Math.max(0, Math.min(length, area.x1)), Math.max(0, Math.min(length, area.x2))])])].sort((a, b) => a - b);
-  const zs = [...new Set([0, width, ...intersectionZ, ...removedFloorAreas.flatMap(area => [Math.max(0, Math.min(width, area.z1)), Math.max(0, Math.min(width, area.z2))])])].sort((a, b) => a - b);
-  const cells = [];
-  for (let xi = 0; xi < xs.length - 1; xi++) {
-    for (let zi = 0; zi < zs.length - 1; zi++) {
-      const cell = { x1: xs[xi], x2: xs[xi + 1], z1: zs[zi], z2: zs[zi + 1] };
-      if (cell.x2 - cell.x1 < 1e-8 || cell.z2 - cell.z1 < 1e-8) continue;
-      const centerX = (cell.x1 + cell.x2) / 2;
-      const centerZ = (cell.z1 + cell.z2) / 2;
-      if (!removedFloorAreas.some(area => centerX > area.x1 && centerX < area.x2 && centerZ > area.z1 && centerZ < area.z2)) cells.push(cell);
-    }
-  }
-  return cells;
+  return calculateFloorCells(length, width, markedIntersection, markedIntersectionAxis, removedFloorAreas);
 }
 
 function floorAvailableArea() {
-  return floorCells().reduce((total, cell) => total + (cell.x2 - cell.x1) * (cell.z2 - cell.z1), 0);
+  return calculateFloorAvailableArea(floorCells());
 }
 
 function intersectionRegions() {
-  if (!markedIntersection) return [];
-  const { x, z } = markedIntersection;
-  return [
-    { x1: 0, x2: x, z1: 0, z2: z },
-    { x1: x, x2: length, z1: 0, z2: z },
-    { x1: 0, x2: x, z1: z, z2: width },
-    { x1: x, x2: length, z1: z, z2: width }
-  ].filter(region => region.x2 - region.x1 > 1e-6 && region.z2 - region.z1 > 1e-6);
+  return calculateIntersectionRegions(length, width, markedIntersection);
 }
 
 function cellsInsideRegion(region) {
-  return floorCells().filter(cell => {
-    const x = (cell.x1 + cell.x2) / 2;
-    const z = (cell.z1 + cell.z2) / 2;
-    return x >= region.x1 && x <= region.x2 && z >= region.z1 && z <= region.z2;
-  });
+  return selectCellsInsideRegion(region, floorCells());
 }
 
 function regionAvailableArea(region) {
-  return cellsInsideRegion(region).reduce((total, cell) => total + (cell.x2 - cell.x1) * (cell.z2 - cell.z1), 0);
+  return calculateRegionAvailableArea(region, floorCells());
 }
 
 function updateFloorEditControls(message = '') {
@@ -206,47 +188,15 @@ function project(x, z, camera) {
 }
 
 function project3D(x, y, z, camera) {
-  const angle = camera.angle ?? view.angle;
-  const elevation = camera.elevation ?? view.elevation;
-  const dx = x - (camera.targetX ?? length / 2);
-  const dz = z - (camera.targetZ ?? width / 2);
-  const relativeY = y - (camera.targetY ?? 0);
-  const right = dx * Math.cos(angle) - dz * Math.sin(angle);
-  const up = dx * (-Math.sin(angle) * Math.sin(elevation)) + dz * (-Math.cos(angle) * Math.sin(elevation)) + relativeY * Math.cos(elevation);
-  const forward = dx * (-Math.sin(angle) * Math.cos(elevation)) + dz * (-Math.cos(angle) * Math.cos(elevation)) - relativeY * Math.sin(elevation);
-  const depth = Math.max(1, camera.distance + forward);
-  return { x: camera.cx + right * camera.focal / depth, y: camera.cy - up * camera.focal / depth, depth };
+  return projectCanvasPoint(x, y, z, camera, { angle: view.angle, elevation: view.elevation, targetX: length / 2, targetZ: width / 2 });
 }
 
 function polygon(points, fill, stroke, lineWidth = 1) {
-  ctx.beginPath();
-  points.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
-  ctx.closePath();
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+  drawCanvasPolygon(ctx, points, fill, stroke, lineWidth);
 }
 
 function drawLine(a, b, color, lineWidth = 1) {
-  ctx.beginPath();
-  ctx.moveTo(a.x, a.y);
-  ctx.lineTo(b.x, b.y);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = lineWidth;
-  ctx.stroke();
-}
-
-function shelfCorners(shelf, y = 0) {
-  const angle = shelf.rotation * Math.PI / 180;
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  return [
-    [-shelf.length / 2, -shelf.width / 2], [shelf.length / 2, -shelf.width / 2],
-    [shelf.length / 2, shelf.width / 2], [-shelf.length / 2, shelf.width / 2]
-  ].map(([lx, lz]) => ({
-    x: shelf.x + lx * cos - lz * sin,
-    y,
-    z: shelf.z + lx * sin + lz * cos
-  }));
+  drawCanvasLine(ctx, a, b, color, lineWidth);
 }
 
 function shelfLevelY(shelf, level) {
@@ -322,53 +272,9 @@ function deleteShelfLevel(shelf, level) {
   draw();
 }
 
-function shelfBounds(shelf) {
-  const corners = shelfCorners(shelf);
-  const post = Math.min(0.08, shelf.width / 10, shelf.length / 10);
-  return {
-    halfX: Math.max(...corners.map(point => Math.abs(point.x - shelf.x))) + post / 2,
-    halfZ: Math.max(...corners.map(point => Math.abs(point.z - shelf.z))) + post / 2
-  };
-}
-
-function shelfFitsRoom(shelf) {
-  const bounds = shelfBounds(shelf);
-  return bounds.halfX * 2 + WALL_CLEARANCE * 2 <= length
-    && bounds.halfZ * 2 + WALL_CLEARANCE * 2 <= width;
-}
-
-function keepShelfOnFloor(shelf) {
-  const bounds = shelfBounds(shelf);
-  const minX = bounds.halfX + WALL_CLEARANCE;
-  const minZ = bounds.halfZ + WALL_CLEARANCE;
-  shelf.x = minX * 2 >= length ? length / 2 : Math.max(minX, Math.min(length - minX, shelf.x));
-  shelf.z = minZ * 2 >= width ? width / 2 : Math.max(minZ, Math.min(width - minZ, shelf.z));
-}
-
-function shelvesOverlap(a, b) {
-  const angleA = a.rotation * Math.PI / 180;
-  const angleB = b.rotation * Math.PI / 180;
-  const postA = Math.min(0.08, a.width / 10, a.length / 10);
-  const postB = Math.min(0.08, b.width / 10, b.length / 10);
-  const clearance = 0.02;
-  const axes = [
-    [Math.cos(angleA), Math.sin(angleA)], [-Math.sin(angleA), Math.cos(angleA)],
-    [Math.cos(angleB), Math.sin(angleB)], [-Math.sin(angleB), Math.cos(angleB)]
-  ];
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
-  return axes.every(([axisX, axisZ]) => {
-    const distance = Math.abs(dx * axisX + dz * axisZ);
-    const radiusA = (a.length + postA) / 2 * Math.abs(Math.cos(angleA) * axisX + Math.sin(angleA) * axisZ)
-      + (a.width + postA) / 2 * Math.abs(-Math.sin(angleA) * axisX + Math.cos(angleA) * axisZ);
-    const radiusB = (b.length + postB) / 2 * Math.abs(Math.cos(angleB) * axisX + Math.sin(angleB) * axisZ)
-      + (b.width + postB) / 2 * Math.abs(-Math.sin(angleB) * axisX + Math.cos(angleB) * axisZ);
-    return distance < radiusA + radiusB + clearance;
-  });
-}
-
 function hasShelfCollision(shelf) {
-  return shelves.some(other => other.id !== shelf.id && shelvesOverlap(shelf, other));
+  return shelves.some(other => other.id !== shelf.id && shelvesOverlap(shelf, other))
+    || removedFloorAreas.some(area => shelfOverlapsArea(shelf, area));
 }
 
 function moveShelfBy(shelf, deltaX, deltaZ) {
@@ -377,7 +283,7 @@ function moveShelfBy(shelf, deltaX, deltaZ) {
   const stepZ = deltaZ / steps;
   for (let i = 0; i < steps; i++) {
     const candidate = { ...shelf, x: shelf.x + stepX, z: shelf.z + stepZ };
-    keepShelfOnFloor(candidate);
+    keepShelfOnFloor(candidate, length, width, WALL_CLEARANCE);
     if (hasShelfCollision(candidate)) break;
     shelf.x = candidate.x;
     shelf.z = candidate.z;
@@ -480,25 +386,6 @@ function selectedProduct() {
   return currentProductItems().find(product => product.id === selectedProductId) || null;
 }
 
-function productCodeExists(code, ignoredId = null) {
-  const normalized = code.trim().toLocaleLowerCase();
-  return shelves.some(shelf => shelf.products && Object.values(shelf.products).some(items =>
-    Array.isArray(items) && items.some(product => product.id !== ignoredId && product.code.trim().toLocaleLowerCase() === normalized)
-  ));
-}
-
-function productFitsFloor(product, shelf) {
-  return product.x - product.length / 2 >= -shelf.length / 2 - 1e-6
-    && product.x + product.length / 2 <= shelf.length / 2 + 1e-6
-    && product.z - product.width / 2 >= -shelf.width / 2 - 1e-6
-    && product.z + product.width / 2 <= shelf.width / 2 + 1e-6;
-}
-
-function productOverlaps(a, b) {
-  return Math.abs(a.x - b.x) < (a.length + b.length) / 2 - 1e-6
-    && Math.abs(a.z - b.z) < (a.width + b.width) / 2 - 1e-6;
-}
-
 function drawShelfProducts(shelf, level, camera, combinedFaces = null) {
   const items = productLevelItems(shelf, level);
   const faces = [];
@@ -578,34 +465,12 @@ function findProductAt(shelf, level, x, y) {
   return null;
 }
 
-function productAvailableHeight(shelf, level) {
-  const thickness = Math.min(0.04, shelf.height / 5);
-  const floorTop = shelfLevelY(shelf, level) + thickness / 2;
-  const nextLevelY = level < shelf.levels - 1 ? shelfLevelY(shelf, level + 1) : shelf.height;
-  return Math.max(0, nextLevelY - floorTop - (level < shelf.levels - 1 ? thickness / 2 : 0));
-}
-
 function readProductDimensions() {
   return {
     length: Number(productInputs.length.value) / 100,
     width: Number(productInputs.width.value) / 100,
     height: Number(productInputs.height.value) / 100
   };
-}
-
-function productDimensionError(shelf, level, dimensions) {
-  const errors = [];
-  const availableHeight = productAvailableHeight(shelf, level);
-  const missingDimensions = Object.values(dimensions).some(value => !Number.isFinite(value) || value <= 0);
-
-  if (dimensions.length > shelf.length || dimensions.width > shelf.width) {
-    errors.push(`El largo o ancho del producto sobrepasa la superficie permitida del piso (${formatNumber(shelf.length)} × ${formatNumber(shelf.width)} m).`);
-  }
-  if (dimensions.height > availableHeight + 1e-6) {
-    errors.push(`El alto del producto sobrepasa el área permitida entre pisos (${formatNumber(availableHeight)} m disponibles).`);
-  }
-  if (missingDimensions) errors.push('Ingresa largo, ancho y alto mayores que cero.');
-  return errors.join(' ');
 }
 
 function updateProductDimensionFeedback() {
@@ -666,20 +531,12 @@ function createProduct() {
     x: 0,
     z: 0
   };
-  const maxX = shelf.length / 2 - product.length / 2;
-  const maxZ = shelf.width / 2 - product.width / 2;
-  let placed = false;
-  for (let x = -maxX; x <= maxX + 1e-6 && !placed; x += 0.1) {
-    for (let z = -maxZ; z <= maxZ + 1e-6; z += 0.1) {
-      product.x = Math.max(-maxX, Math.min(maxX, x));
-      product.z = Math.max(-maxZ, Math.min(maxZ, z));
-      if (!items.some(other => productOverlaps(product, other))) { placed = true; break; }
-    }
-  }
-  if (!placed) {
+  const placement = findProductPlacement(product, items, shelf);
+  if (!placement) {
     document.getElementById('shelfSelectionHint').textContent = 'No hay espacio libre en este piso para agregar el producto.';
     return;
   }
+  Object.assign(product, placement);
   nextProductId++;
   items.push(product);
   selectedProductId = product.id;
@@ -740,31 +597,6 @@ function drawShelfLevelSurface(shelf, level, camera) {
   drawShelfProducts(shelf, level, camera);
   const highlighted = selectedShelfLevelIndex === level || hoveredLevelIndex === level;
   polygon(corners, null, highlighted ? '#078d75' : '#718a80', selectedShelfLevelIndex === level ? 2.5 : highlighted ? 2 : 1.5);
-}
-
-function pointInPolygon(x, y, points) {
-  let inside = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const a = points[i];
-    const b = points[j];
-    const crosses = (a.y > y) !== (b.y > y)
-      && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x;
-    if (crosses) inside = !inside;
-  }
-  return inside;
-}
-
-function rulerTickStep(pixelsPerMeter, dimension) {
-  let step;
-  if (pixelsPerMeter >= 80) step = 0.01;
-  else if (pixelsPerMeter >= 35) step = 0.05;
-  else if (pixelsPerMeter >= 15) step = 0.1;
-  else if (pixelsPerMeter >= 8) step = 0.25;
-  else if (pixelsPerMeter >= 4) step = 0.5;
-  else if (pixelsPerMeter >= 2) step = 1;
-  else if (pixelsPerMeter >= 0.8) step = 2;
-  else step = 5;
-  return Math.max(step, dimension / 1200);
 }
 
 function drawRuler(camera, axis, offset, dimension, roomCrossDimension) {
@@ -853,14 +685,6 @@ function drawRulers(camera) {
   rulerZOffsetX = Math.max(0.05, Math.min(length - 0.05, rulerZOffsetX));
   drawRuler(camera, 'x', rulerXOffsetZ, length, width);
   drawRuler(camera, 'z', rulerZOffsetX, width, length);
-}
-
-function distanceToSegment(pointX, pointY, a, b) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lengthSquared = dx * dx + dy * dy;
-  const fraction = lengthSquared ? Math.max(0, Math.min(1, ((pointX - a.x) * dx + (pointY - a.y) * dy) / lengthSquared)) : 0;
-  return Math.hypot(pointX - (a.x + fraction * dx), pointY - (a.y + fraction * dy));
 }
 
 function closestRulerPoint(x, y, maxDistance = 11) {
@@ -972,60 +796,50 @@ function findRulerAt(x, y) {
 }
 
 function floorBoundaryEdges() {
-  const edges = new Map();
-  floorCells().forEach(cell => {
-    const definitions = [
-      [{ x: cell.x1, z: cell.z1 }, { x: cell.x1, z: cell.z2 }, -1, 0],
-      [{ x: cell.x2, z: cell.z1 }, { x: cell.x2, z: cell.z2 }, 1, 0],
-      [{ x: cell.x1, z: cell.z1 }, { x: cell.x2, z: cell.z1 }, 0, -1],
-      [{ x: cell.x1, z: cell.z2 }, { x: cell.x2, z: cell.z2 }, 0, 1]
-    ];
-    definitions.forEach(([a, b, nx, nz]) => {
-      const key = [a.x, a.z, b.x, b.z].map(value => value.toFixed(6)).join(':');
-      const reverseKey = [b.x, b.z, a.x, a.z].map(value => value.toFixed(6)).join(':');
-      const existing = edges.get(key) || edges.get(reverseKey);
-      if (existing) existing.internal = true;
-      else edges.set(key, { a, b, nx, nz, internal: false });
+  return calculateFloorBoundaryEdges(floorCells());
+}
+
+function floorOutlineEdges() {
+  const epsilon = 1e-6;
+  return floorBoundaryEdges().flatMap(edge => {
+    const vertical = Math.abs(edge.a.x - edge.b.x) < epsilon;
+    const fixed = vertical ? edge.a.x : edge.a.z;
+    const start = vertical ? Math.min(edge.a.z, edge.b.z) : Math.min(edge.a.x, edge.b.x);
+    const end = vertical ? Math.max(edge.a.z, edge.b.z) : Math.max(edge.a.x, edge.b.x);
+    const breaks = [start, end];
+
+    removedFloorAreas.forEach(area => {
+      const matchesBoundary = vertical
+        ? Math.abs(fixed - area.x1) < epsilon || Math.abs(fixed - area.x2) < epsilon
+        : Math.abs(fixed - area.z1) < epsilon || Math.abs(fixed - area.z2) < epsilon;
+      if (!matchesBoundary) return;
+      const areaStart = vertical ? area.z1 : area.x1;
+      const areaEnd = vertical ? area.z2 : area.x2;
+      if (areaStart > start + epsilon && areaStart < end - epsilon) breaks.push(areaStart);
+      if (areaEnd > start + epsilon && areaEnd < end - epsilon) breaks.push(areaEnd);
+    });
+
+    breaks.sort((a, b) => a - b);
+    const uniqueBreaks = breaks.filter((value, index) => index === 0 || value - breaks[index - 1] > epsilon);
+    return uniqueBreaks.slice(0, -1).flatMap((segmentStart, index) => {
+      const segmentEnd = uniqueBreaks[index + 1];
+      const middle = (segmentStart + segmentEnd) / 2;
+      const bordersRemovedArea = removedFloorAreas.some(area => {
+        const matchesBoundary = vertical
+          ? Math.abs(fixed - area.x1) < epsilon || Math.abs(fixed - area.x2) < epsilon
+          : Math.abs(fixed - area.z1) < epsilon || Math.abs(fixed - area.z2) < epsilon;
+        const areaStart = vertical ? area.z1 : area.x1;
+        const areaEnd = vertical ? area.z2 : area.x2;
+        return matchesBoundary && middle >= areaStart - epsilon && middle <= areaEnd + epsilon;
+      });
+      if (bordersRemovedArea) return [];
+      return [{
+        ...edge,
+        a: vertical ? { x: fixed, z: segmentStart } : { x: segmentStart, z: fixed },
+        b: vertical ? { x: fixed, z: segmentEnd } : { x: segmentEnd, z: fixed }
+      }];
     });
   });
-  return [...edges.values()].filter(edge => !edge.internal);
-}
-
-function drawWalls(camera) {
-  const farX = -Math.sin(camera.angle);
-  const farZ = -Math.cos(camera.angle);
-  floorBoundaryEdges().filter(edge => edge.nx * farX + edge.nz * farZ > 0.05).forEach((edge, index) => {
-    const wall = [
-      project3D(edge.a.x, 0, edge.a.z, camera),
-      project3D(edge.b.x, 0, edge.b.z, camera),
-      project3D(edge.b.x, wallHeight, edge.b.z, camera),
-      project3D(edge.a.x, wallHeight, edge.a.z, camera)
-    ];
-    polygon(wall, index % 2 ? 'rgba(208,218,223,.94)' : 'rgba(225,232,235,.94)', '#84949d', 1.2);
-    drawLine(wall[2], wall[3], 'rgba(255,255,255,.8)', 1);
-  });
-}
-
-function drawTreadPattern(camera) {
-  const floorCenter = project(length / 2, width / 2, camera);
-  const pixelsPerMeter = camera.focal / floorCenter.depth;
-  const spacing = Math.max(1, Math.ceil((10 / Math.max(1, pixelsPerMeter)) * 2) / 2);
-  const offset = spacing / 2;
-
-  ctx.save();
-  ctx.lineCap = 'round';
-  for (let x = offset; x < length; x += spacing) {
-    for (let z = offset; z < width; z += spacing) {
-      const center = project(x, z, camera);
-      const size = Math.max(1.1, Math.min(3.2, 23 / center.depth));
-      const direction = ((Math.floor(x * 2) + Math.floor(z * 2)) % 2) ? 1 : -1;
-      const shine = direction > 0 ? 'rgba(255,255,255,.38)' : 'rgba(75,91,103,.30)';
-      const shade = direction > 0 ? 'rgba(73,88,99,.28)' : 'rgba(255,255,255,.36)';
-      drawLine({ x: center.x - size, y: center.y + size * 0.45 }, { x: center.x, y: center.y - size * 0.45 }, shine, Math.max(.7, size * .65));
-      drawLine({ x: center.x, y: center.y - size * 0.45 }, { x: center.x + size, y: center.y + size * 0.45 }, shade, Math.max(.7, size * .65));
-    }
-  }
-  ctx.restore();
 }
 
 function draw() {
@@ -1053,53 +867,7 @@ function draw() {
   }
   const cells = floorCells();
   if (!cells.length) return;
-  const metal = ctx.createLinearGradient(0, h * .2, w, h * .85);
-  metal.addColorStop(0, '#dfe5e8');
-  metal.addColorStop(.35, '#bfc9cf');
-  metal.addColorStop(.68, '#d7dee2');
-  metal.addColorStop(1, '#aeb9c0');
-  ctx.save();
-  ctx.shadowColor = 'rgba(44, 61, 74, .19)';
-  ctx.shadowBlur = 28;
-  ctx.shadowOffsetY = 17;
-  ctx.beginPath();
-  cells.forEach(cell => {
-    const points = [project(cell.x1, cell.z1, camera), project(cell.x2, cell.z1, camera), project(cell.x2, cell.z2, camera), project(cell.x1, cell.z2, camera)];
-    points.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
-    ctx.closePath();
-  });
-  ctx.fillStyle = '#aab4bb';
-  ctx.fill();
-  ctx.restore();
-  ctx.beginPath();
-  cells.forEach(cell => {
-    const points = [project(cell.x1, cell.z1, camera), project(cell.x2, cell.z1, camera), project(cell.x2, cell.z2, camera), project(cell.x1, cell.z2, camera)];
-    points.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
-    ctx.closePath();
-  });
-  ctx.fillStyle = metal;
-  ctx.fill();
-  ctx.save();
-  ctx.beginPath();
-  cells.forEach(cell => {
-    const points = [project(cell.x1, cell.z1, camera), project(cell.x2, cell.z1, camera), project(cell.x2, cell.z2, camera), project(cell.x1, cell.z2, camera)];
-    points.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
-    ctx.closePath();
-  });
-  ctx.clip();
-
-  drawTreadPattern(camera);
-  for (let x = 0; x <= length + 0.001; x += 1) {
-    const a = project(x, 0, camera);
-    const b = project(x, width, camera);
-    drawLine(a, b, x % 5 === 0 ? 'rgba(43,66,79,.26)' : 'rgba(43,66,79,.13)', x % 5 === 0 ? 1 : .65);
-  }
-  for (let z = 0; z <= width + 0.001; z += 1) {
-    const a = project(0, z, camera);
-    const b = project(length, z, camera);
-    drawLine(a, b, z % 5 === 0 ? 'rgba(43,66,79,.26)' : 'rgba(43,66,79,.13)', z % 5 === 0 ? 1 : .65);
-  }
-  ctx.restore();
+  drawWarehouseFloor({ ctx, cells, length, width, camera, canvasWidth: w, canvasHeight: h, project, drawLine });
 
   const highlightedFloorArea = selectedFloorArea || hoveredFloorArea;
   if (floorAreaPicking && highlightedFloorArea) {
@@ -1108,169 +876,34 @@ function draw() {
       polygon(points, 'rgba(67, 177, 238, .43)', '#168bd0', 1.5);
     });
   }
-  drawWalls(camera);
+  drawWarehouseWalls({ ctx, edges: floorBoundaryEdges(), wallHeight, camera, project3D, polygon, drawLine });
   drawShelves(camera);
   drawRulers(camera);
-  if (person) drawPerson(camera);
-  floorBoundaryEdges().forEach(edge => drawLine(project(edge.a.x, 0, edge.a.z, camera), project(edge.b.x, 0, edge.b.z, camera), '#71828d', 1.5));
+  if (person) drawWarehousePerson({ ctx, person, camera, project3D });
   drawIntersectionPoint(camera);
-  drawDimensionLabel(project(length / 2, 0, camera), `${formatNumber(length)} m`, w, h);
-  drawDimensionLabel(project(0, width / 2, camera), `${formatNumber(width)} m`, w, h);
-}
-
-function drawPerson(camera) {
-  const lateral = (offset, y) => project3D(
-    person.x + offset * Math.cos(camera.angle),
-    y,
-    person.z - offset * Math.sin(camera.angle),
-    camera
-  );
-  const segment = (start, end, color, width) => {
-    const a = lateral(start[0], start[1]);
-    const b = lateral(end[0], end[1]);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width * camera.focal / ((a.depth + b.depth) / 2);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-  };
-
-  // A compact, front-facing stick figure scaled to 1.80 m.
-  segment([-0.07, 0.98], [-0.11, 0.53], '#34495e', 0.13);
-  segment([-0.11, 0.53], [-0.15, 0.06], '#34495e', 0.105);
-  segment([0.07, 0.98], [0.11, 0.53], '#34495e', 0.13);
-  segment([0.11, 0.53], [0.15, 0.06], '#34495e', 0.105);
-  segment([0, 1.43], [0, 0.96], '#159b81', 0.28);
-  segment([0, 1.43], [-0.22, 1.32], '#159b81', 0.085);
-  segment([-0.22, 1.32], [-0.25, 1.14], '#159b81', 0.07);
-  segment([0, 1.43], [0.22, 1.32], '#159b81', 0.085);
-  segment([0.22, 1.32], [0.25, 1.14], '#159b81', 0.07);
-
-  const head = lateral(0, 1.67);
-  const headRadius = 0.12 * camera.focal / head.depth;
-  ctx.beginPath();
-  ctx.arc(head.x, head.y, Math.max(3, headRadius), 0, Math.PI * 2);
-  ctx.fillStyle = '#e5b995';
-  ctx.fill();
-  ctx.lineWidth = Math.max(1, 0.025 * camera.focal / head.depth);
-  ctx.strokeStyle = '#34495e';
-  ctx.stroke();
-
-  const labelY = head.y - headRadius - 8;
-  ctx.font = '600 10px DM Sans, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const labelWidth = ctx.measureText('1,80 m').width + 12;
-  ctx.fillStyle = 'rgba(255,255,255,.94)';
-  ctx.strokeStyle = 'rgba(52,73,94,.22)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(head.x - labelWidth / 2, labelY - 9, labelWidth, 18, 5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#40505c';
-  ctx.fillText('1,80 m', head.x, labelY);
-}
-
-function drawDimensionLabel(point, label, w, h) {
-  const x = Math.max(40, Math.min(w - 40, point.x));
-  const y = Math.max(27, Math.min(h - 35, point.y));
-  ctx.font = '600 10px DM Sans, sans-serif';
-  const widthOfText = ctx.measureText(label).width + 16;
-  ctx.fillStyle = 'rgba(255,255,255,.94)';
-  ctx.strokeStyle = 'rgba(87,105,118,.25)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(x - widthOfText / 2, y - 10, widthOfText, 20, 5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#40505c';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, x, y);
-}
-
-function progressEase(progress) {
-  const t = Math.max(0, Math.min(1, progress));
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
-function interpolateFloorAreaCamera(from, to, progress) {
-  const camera = {};
-  ['cx', 'cy', 'distance', 'focal', 'targetX', 'targetY', 'targetZ', 'elevation'].forEach(key => {
-    camera[key] = from[key] + (to[key] - from[key]) * progress;
-  });
-  const angleDelta = Math.atan2(Math.sin(to.angle - from.angle), Math.cos(to.angle - from.angle));
-  camera.angle = from.angle + angleDelta * progress;
-  return camera;
-}
-
-function animateFloorAreaCamera() {
-  if (!floorAreaPicking || !floorAreaCameraTransition) {
-    floorAreaCameraFrame = null;
-    return;
-  }
-  const progress = Math.min(1, (performance.now() - floorAreaCameraTransition.startedAt) / 850);
-  if (progress >= 1) {
-    floorAreaCameraTransition = null;
-    floorAreaCameraFrame = null;
-  }
-  draw();
-  if (progress < 1) floorAreaCameraFrame = requestAnimationFrame(animateFloorAreaCamera);
+  drawDimensionLabel(ctx, project(length / 2, 0, camera), `${formatNumber(length)} m`, w, h);
+  drawDimensionLabel(ctx, project(0, width / 2, camera), `${formatNumber(width)} m`, w, h);
 }
 
 function createCamera(w, h) {
-  const focusedShelf = shelves.find(shelf => shelf.id === focusedShelfId);
-  const focal = Math.min(w, h) * 1.1 * view.zoom;
-  if (floorAreaPicking && markedIntersection && markedIntersectionAxis === 'intersection') {
-    const distance = Math.max(length, width) * 1.45 + 7;
-    const fitScale = Math.min(w * 0.84 / length, h * 0.78 / width);
-    const topCamera = {
-      cx: w / 2,
-      cy: h / 2,
-      distance,
-      focal: distance * fitScale,
-      targetX: length / 2,
-      targetY: 0,
-      targetZ: width / 2,
-      angle: 0,
-      elevation: Math.PI / 2
-    };
-    return floorAreaCameraTransition
-      ? interpolateFloorAreaCamera(floorAreaCameraTransition.from, topCamera, progressEase((performance.now() - floorAreaCameraTransition.startedAt) / 850))
-      : topCamera;
-  }
-  if (focusedShelf) {
-    const levelFocused = focusedLevelIndex !== null;
-    const fitScale = levelFocused
-      ? Math.min(w * 0.72 / Math.max(focusedShelf.length, 0.5), h * 0.62 / Math.max(focusedShelf.width, 0.5))
-      : Math.min(w * 0.68 / Math.max(focusedShelf.length, 0.5), h * 0.68 / Math.max(focusedShelf.height, 0.5));
-    return {
-      cx: w / 2,
-      cy: h / 2,
-      distance: Math.max(2, focal / fitScale + focusedShelf.width / 2 + 1),
-      focal,
-      targetX: focusedShelf.x,
-      targetY: levelFocused ? shelfLevelY(focusedShelf, focusedLevelIndex) + Math.min(0.04, focusedShelf.height / 5) / 2 : focusedShelf.height / 2,
-      targetZ: focusedShelf.z,
-      angle: focusedCameraAngle,
-      elevation: focusedCameraElevation
-    };
-  }
-  return {
-    cx: w / 2 + view.panX,
-    cy: h * 0.57 + view.panY,
-    distance: Math.max(length, width) * 1.45 + 7,
-    focal,
-    targetX: length / 2,
-    targetY: 0,
-    targetZ: width / 2,
+  return createViewCamera(w, h, {
+    shelves,
+    focusedShelfId,
+    focusedLevelIndex,
+    shelfLevelY,
+    zoom: view.zoom,
+    floorAreaPicking,
+    markedIntersection,
+    markedIntersectionAxis,
+    length,
+    roomWidth: width,
+    focusedCameraAngle,
+    focusedCameraElevation,
     angle: view.angle,
-    elevation: view.elevation
-  };
+    elevation: view.elevation,
+    panX: view.panX,
+    panY: view.panY
+  });
 }
 
 function enterShelfView(shelf) {
@@ -1470,22 +1103,7 @@ selectFloorAreaButton.addEventListener('click', () => {
     && Math.abs(markedIntersection.x - rulerZOffsetX) < 1e-6
     && Math.abs(markedIntersection.z - rulerXOffsetZ) < 1e-6;
   if (!rulersVisible || focusedShelfId !== null || !preciseIntersection) return;
-  if (!floorAreaPicking) {
-    const w = canvas.width / pixelRatio;
-    const h = canvas.height / pixelRatio;
-    floorAreaCameraTransition = {
-      from: createCamera(w, h),
-      startedAt: performance.now()
-    };
-    floorAreaPicking = true;
-    if (floorAreaCameraFrame !== null) cancelAnimationFrame(floorAreaCameraFrame);
-    floorAreaCameraFrame = requestAnimationFrame(animateFloorAreaCamera);
-  } else {
-    floorAreaPicking = false;
-    floorAreaCameraTransition = null;
-    if (floorAreaCameraFrame !== null) cancelAnimationFrame(floorAreaCameraFrame);
-    floorAreaCameraFrame = null;
-  }
+  floorAreaPicking = !floorAreaPicking;
   hoveredFloorArea = null;
   selectedFloorArea = null;
   updateFloorEditControls();
@@ -1552,8 +1170,8 @@ function rotateSelectedShelf(amount) {
   const shelf = selectedShelf();
   if (!shelf || shelf.locked) return;
   const candidate = { ...shelf, rotation: (shelf.rotation + amount + 360) % 360 };
-  if (!shelfFitsRoom(candidate)) return;
-  keepShelfOnFloor(candidate);
+  if (!shelfFitsRoom(candidate, length, width, WALL_CLEARANCE)) return;
+  keepShelfOnFloor(candidate, length, width, WALL_CLEARANCE);
   if (hasShelfCollision(candidate)) return;
   shelf.rotation = candidate.rotation;
   shelf.x = candidate.x;
@@ -1726,23 +1344,6 @@ productLabelButton.addEventListener('pointerleave', event => {
 });
 
 let currentCamera = null;
-function screenDeltaToWorld(shelf, deltaX, deltaY, planeY = 0, localX = 0, localZ = 0) {
-  const step = 0.01;
-  const angle = shelf.rotation * Math.PI / 180;
-  const worldX = shelf.x + localX * Math.cos(angle) - localZ * Math.sin(angle);
-  const worldZ = shelf.z + localX * Math.sin(angle) + localZ * Math.cos(angle);
-  const center = project3D(worldX, planeY, worldZ, currentCamera);
-  const alongX = project3D(worldX + step, planeY, worldZ, currentCamera);
-  const alongZ = project3D(worldX, planeY, worldZ + step, currentCamera);
-  const ax = (alongX.x - center.x) / step;
-  const ay = (alongX.y - center.y) / step;
-  const bx = (alongZ.x - center.x) / step;
-  const by = (alongZ.y - center.y) / step;
-  const determinant = ax * by - bx * ay;
-  if (Math.abs(determinant) < 0.0001) return { x: 0, z: 0 };
-  return { x: (deltaX * by - bx * deltaY) / determinant, z: (ax * deltaY - deltaX * ay) / determinant };
-}
-
 function animateShelfDrop(shelf) {
   const startedAt = performance.now();
   const duration = 700;
@@ -1766,27 +1367,19 @@ function animateShelfDrop(shelf) {
 function createShelf() {
   const id = nextShelfId++;
   const shelf = { id, name: `Repisa ${String(id).padStart(2, '0')}`, identifier: `A${id}`, length: 2, width: 0.8, height: Math.min(2, wallHeight), levels: 3, x: length / 2, z: width / 2, rotation: 0 };
-  if (!shelfFitsRoom(shelf)) {
+  if (!shelfFitsRoom(shelf, length, width, WALL_CLEARANCE)) {
     window.alert('La repisa (largo o ancho) es más grande que el espacio disponible de la bodega. Aumenta las dimensiones de la bodega para poder agregarla.');
     return;
   }
-  const step = 0.5;
-  let placed = false;
-  for (let ring = 0; ring < 14 && !placed; ring++) {
-    for (let dx = -ring; dx <= ring && !placed; dx++) {
-      for (const dz of [-ring, ring]) {
-        shelf.x = length / 2 + dx * step;
-        shelf.z = width / 2 + dz * step;
-        keepShelfOnFloor(shelf);
-        const bounds = shelfBounds(shelf);
-        if (!shelves.some(other => shelvesOverlap(shelf, other))) { placed = true; break; }
-      }
-    }
-  }
-  if (!placed) {
+  const placement = findShelfPlacement(shelf, shelves, length, width, {
+    wallClearance: WALL_CLEARANCE,
+    isPositionValid: candidate => !removedFloorAreas.some(area => shelfOverlapsArea(candidate, area))
+  });
+  if (!placement) {
     document.getElementById('shelfSelectionHint').textContent = 'No hay espacio libre para agregar otra repisa.';
     return;
   }
+  Object.assign(shelf, placement);
   shelves.push(shelf);
   selectedShelfId = shelf.id;
   syncShelfPanel();
@@ -1833,7 +1426,7 @@ Object.entries(productInputs).forEach(([key, input]) => {
     if (key === 'code') {
       const code = value.trim();
       if (!code) return;
-      if (productCodeExists(code, product.id)) {
+      if (productCodeExists(shelves, code, product.id)) {
         input.setCustomValidity('El código debe ser único en toda la bodega.');
         input.reportValidity();
         return;
@@ -1877,187 +1470,13 @@ Object.entries(productInputs).forEach(([key, input]) => {
     syncProductPanel();
   });
 });
-document.getElementById('exportWarehouse').addEventListener('click', () => {
-  const requestedName = window.prompt('¿Qué nombre quieres ponerle al archivo?', 'mi-bodega');
-  if (requestedName === null) return;
-  const baseName = requestedName.trim().replace(/[<>:"/\\|?*\u0000-\u001F]/g, '-').replace(/\.json$/i, '').trim();
-  const fileName = `${baseName || 'mi-bodega'}.json`;
-  const warehouse = {
-    version: 3,
-    dimensions: { length, width, wallHeight },
-    removedFloorAreas: removedFloorAreas.map(area => ({ ...area })),
-    shelves: shelves.map(shelf => ({
-      id: shelf.id,
-      name: shelf.name,
-      identifier: shelf.identifier,
-      length: shelf.length,
-      width: shelf.width,
-      height: shelf.height,
-      levels: shelf.levels,
-      levelPositions: Array.isArray(shelf.levelPositions) ? [...shelf.levelPositions] : null,
-      x: shelf.x,
-      z: shelf.z,
-      rotation: shelf.rotation,
-      locked: Boolean(shelf.locked),
-      products: shelf.products ? Object.fromEntries(Object.entries(shelf.products).map(([level, items]) => [level, items.map(product => ({ ...product }))])) : {}
-    })),
-    person: person ? { x: person.x, z: person.z } : null
-  };
-  const file = new Blob([JSON.stringify(warehouse, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(file);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
-
-const warehouseFileInput = document.getElementById('warehouseFileInput');
-document.getElementById('importWarehouse').addEventListener('click', () => warehouseFileInput.click());
-warehouseFileInput.addEventListener('change', async () => {
-  const file = warehouseFileInput.files[0];
-  if (!file) return;
-
-  try {
-    const data = JSON.parse(await file.text());
-    const dimensions = data?.dimensions;
-    const validNumber = value => Number.isFinite(value);
-    if (!dimensions || !validNumber(dimensions.length) || dimensions.length < 1 || dimensions.length > 100
-      || !validNumber(dimensions.width) || dimensions.width < 1 || dimensions.width > 100
-      || !validNumber(dimensions.wallHeight) || dimensions.wallHeight < 1 || dimensions.wallHeight > 30
-      || !Array.isArray(data.shelves)) {
-      throw new Error('El archivo no contiene dimensiones o repisas válidas.');
-    }
-
-    const importedAreas = data.removedFloorAreas === undefined ? [] : data.removedFloorAreas;
-    if (!Array.isArray(importedAreas) || importedAreas.some(area => !area
-      || !validNumber(area.x1) || !validNumber(area.x2) || !validNumber(area.z1) || !validNumber(area.z2)
-      || area.x1 < 0 || area.x2 > dimensions.length || area.x1 >= area.x2
-      || area.z1 < 0 || area.z2 > dimensions.width || area.z1 >= area.z2)) {
-      throw new Error('Las áreas de suelo eliminadas no tienen un formato válido.');
-    }
-    const importedShelves = data.shelves.map(item => {
-      if (!item || !Number.isInteger(item.id) || item.id < 1
-        || typeof item.name !== 'string' || typeof item.identifier !== 'string'
-        || !validNumber(item.length) || item.length < 0.5 || item.length > 100
-        || !validNumber(item.width) || item.width < 0.5 || item.width > 100
-        || !validNumber(item.height) || item.height < 0.5 || item.height > 30
-        || !Number.isInteger(item.levels) || item.levels < 1 || item.levels > 20
-        || !validNumber(item.x) || !validNumber(item.z) || !validNumber(item.rotation)) {
-        throw new Error('Una o más repisas contienen datos no válidos.');
-      }
-      const shelf = {
-        id: item.id,
-        name: item.name,
-        identifier: item.identifier,
-        length: item.length,
-        width: item.width,
-        height: item.height,
-        levels: item.levels,
-        x: item.x,
-        z: item.z,
-        rotation: ((item.rotation % 360) + 360) % 360,
-        locked: Boolean(item.locked)
-      };
-      if (item.levelPositions !== null && item.levelPositions !== undefined) {
-        if (!Array.isArray(item.levelPositions) || item.levelPositions.length !== shelf.levels
-          || item.levelPositions.some((position, index, positions) => !validNumber(position) || position < 0 || position > 1
-            || (index > 0 && position <= positions[index - 1]))) {
-          throw new Error('Las posiciones de los pisos de una repisa no son válidas.');
-        }
-        shelf.levelPositions = [...item.levelPositions];
-      }
-      shelf.products = {};
-      if (item.products !== undefined && (!item.products || typeof item.products !== 'object' || Array.isArray(item.products))) {
-        throw new Error('Los productos de una repisa no tienen un formato válido.');
-      }
-      Object.entries(item.products || {}).forEach(([levelKey, products]) => {
-        const level = Number(levelKey);
-        if (!Number.isInteger(level) || level < 0 || level >= shelf.levels || !Array.isArray(products)) {
-          throw new Error('Un piso contiene una lista de productos no válida.');
-        }
-        shelf.products[level] = products.map(product => {
-          if (!product || !Number.isInteger(product.id) || product.id < 1
-            || typeof product.code !== 'string' || !product.code.trim()
-            || typeof product.name !== 'string' || typeof product.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(product.color)
-            || !validNumber(product.length) || product.length < 0.05
-            || !validNumber(product.width) || product.width < 0.05
-            || !validNumber(product.height) || product.height < 0.05
-            || !validNumber(product.x) || !validNumber(product.z)) {
-            throw new Error('Un producto contiene datos no válidos.');
-          }
-          const parsedProduct = {
-            ...product,
-            code: product.code.trim(),
-            name: product.name.trim() || product.code.trim(),
-            showLabel: Boolean(product.showLabel)
-          };
-          if (!productFitsFloor(parsedProduct, shelf)) throw new Error('Un producto no cabe en el piso de su repisa.');
-          return parsedProduct;
-        });
-      });
-      return shelf;
-    });
-
-    if (new Set(importedShelves.map(shelf => shelf.id)).size !== importedShelves.length) {
-      throw new Error('El archivo contiene identificadores de repisa duplicados.');
-    }
-    const importedProducts = importedShelves.flatMap(shelf => Object.values(shelf.products).flat());
-    if (new Set(importedProducts.map(product => product.id)).size !== importedProducts.length) {
-      throw new Error('El archivo contiene identificadores de producto duplicados.');
-    }
-    const productCodes = importedProducts.map(product => product.code.trim().toLocaleLowerCase());
-    if (new Set(productCodes).size !== productCodes.length) {
-      throw new Error('El archivo contiene códigos de producto duplicados.');
-    }
-    const fitImportedShelf = shelf => {
-      const bounds = shelfBounds(shelf);
-      const minX = bounds.halfX + WALL_CLEARANCE;
-      const minZ = bounds.halfZ + WALL_CLEARANCE;
-      const epsilon = 1e-6;
-      if (minX * 2 > dimensions.length + epsilon || minZ * 2 > dimensions.width + epsilon) return false;
-
-      // Clamp tiny boundary drift (or stale positions) while preserving the shelf dimensions.
-      shelf.x = Math.max(minX, Math.min(dimensions.length - minX, shelf.x));
-      shelf.z = Math.max(minZ, Math.min(dimensions.width - minZ, shelf.z));
-      return true;
-    };
-    if (importedShelves.some(shelf => !fitImportedShelf(shelf))) {
-      throw new Error('Una repisa no cabe dentro de las dimensiones de la bodega del archivo.');
-    }
-    const previousRemovedAreas = removedFloorAreas;
-    removedFloorAreas = importedAreas.map(area => ({ ...area }));
-    const importedShelfAreaConflict = importedShelves.some(shelf => floorCells().some(cell =>
-      importedAreas.some(area => {
-        const centerX = (cell.x1 + cell.x2) / 2;
-        const centerZ = (cell.z1 + cell.z2) / 2;
-        return false;
-      }) && false));
-    removedFloorAreas = previousRemovedAreas;
-    if (importedShelfAreaConflict) throw new Error('Una repisa está fuera de la superficie de suelo disponible.');
-    for (let index = 0; index < importedShelves.length; index++) {
-      if (importedShelves.slice(0, index).some(other => shelvesOverlap(importedShelves[index], other))) {
-        throw new Error('El archivo contiene repisas superpuestas.');
-      }
-    }
-
-    let importedPerson = null;
-    if (data.person !== null && data.person !== undefined) {
-      if (!validNumber(data.person.x) || !validNumber(data.person.z)) {
-        throw new Error('La posición de la persona de referencia no es válida.');
-      }
-      importedPerson = {
-        x: Math.max(0.28, Math.min(dimensions.length - 0.28, data.person.x)),
-        z: Math.max(0.28, Math.min(dimensions.width - 0.28, data.person.z))
-      };
-    }
-
+setupWarehouseFileHandlers({
+  getWarehouse: () => ({ length, width, wallHeight, removedFloorAreas, shelves, person }),
+  applyWarehouse: ({ dimensions, removedFloorAreas: importedAreas, shelves: importedShelves, person: importedPerson, nextShelfId: importedNextShelfId, nextProductId: importedNextProductId }) => {
     length = dimensions.length;
     width = dimensions.width;
     wallHeight = dimensions.wallHeight;
-    removedFloorAreas = importedAreas.map(area => ({ ...area }));
+    removedFloorAreas = importedAreas;
     markedIntersection = null;
     floorAreaPicking = false;
     hoveredFloorArea = null;
@@ -2066,8 +1485,8 @@ warehouseFileInput.addEventListener('change', async () => {
     wallHeightInput.value = String(wallHeight);
     shelves.splice(0, shelves.length, ...importedShelves);
     person = importedPerson;
-    nextShelfId = importedShelves.reduce((highest, shelf) => Math.max(highest, shelf.id), 0) + 1;
-    nextProductId = importedProducts.reduce((highest, product) => Math.max(highest, product.id), 0) + 1;
+    nextShelfId = importedNextShelfId;
+    nextProductId = importedNextProductId;
     selectedProductId = null;
     selectedShelfId = null;
     hoveredShelfId = null;
@@ -2084,11 +1503,12 @@ warehouseFileInput.addEventListener('change', async () => {
     syncShelfPanel();
     draw();
     document.getElementById('shelfSelectionHint').textContent = 'Bodega cargada correctamente.';
-  } catch (error) {
-    window.alert(`No se pudo cargar la bodega: ${error.message}`);
-  } finally {
-    warehouseFileInput.value = '';
-  }
+  },
+  shelfBounds,
+  productFitsFloor,
+  shelvesOverlap,
+  shelfOverlapsArea,
+  wallClearance: WALL_CLEARANCE
 });
 
 const addPersonButton = document.getElementById('addPerson');
@@ -2148,46 +1568,20 @@ duplicateShelfButton.addEventListener('click', () => {
     z: source.z,
     rotation: source.rotation
   };
-  if (!shelfFitsRoom(duplicate)) {
-    document.getElementById('shelfSelectionHint').textContent = 'La repisa no cabe en el espacio disponible de la bodega.';
-    return;
-  }
-
-  const step = 0.5;
-  let placed = false;
-  const maxRing = Math.ceil(Math.max(length, width) / step);
-  for (let ring = 1; ring <= maxRing && !placed; ring++) {
-    for (let dx = -ring; dx <= ring && !placed; dx++) {
-      for (const dz of [-ring, ring]) {
-        duplicate.x = source.x + dx * step;
-        duplicate.z = source.z + dz * step;
-        keepShelfOnFloor(duplicate);
-        if (!hasShelfCollision(duplicate)) { placed = true; break; }
-      }
-    }
-    for (let dz = -ring + 1; dz < ring && !placed; dz++) {
-      for (const dx of [-ring, ring]) {
-        duplicate.x = source.x + dx * step;
-        duplicate.z = source.z + dz * step;
-        keepShelfOnFloor(duplicate);
-        if (!hasShelfCollision(duplicate)) { placed = true; break; }
-      }
-    }
-  }
-  if (!placed) {
+  const placement = findShelfPlacement(duplicate, shelves, length, width, {
+    wallClearance: WALL_CLEARANCE,
+    origin: { x: source.x, z: source.z },
+    startRing: 1,
+    isPositionValid: candidate => !removedFloorAreas.some(area => shelfOverlapsArea(candidate, area))
+  });
+  if (!placement) {
     document.getElementById('shelfSelectionHint').textContent = 'No hay espacio libre para duplicar esta repisa.';
     return;
   }
+  Object.assign(duplicate, placement);
 
   const insertedId = source.id + 1;
-  shelves.forEach(shelf => {
-    if (shelf.id < insertedId) return;
-    const oldId = shelf.id;
-    const oldDefaultName = `Repisa ${String(oldId).padStart(2, '0')}`;
-    shelf.id++;
-    shelf.identifier = `A${shelf.id}`;
-    if (shelf.name === oldDefaultName) shelf.name = `Repisa ${String(shelf.id).padStart(2, '0')}`;
-  });
+  renumberShelvesForInsertion(shelves, insertedId);
   [selectedShelfId, hoveredShelfId, focusedShelfId, shelfPointer.draggingId].forEach((id, index, ids) => {
     if (id !== null && id >= insertedId) ids[index] = id + 1;
   });
@@ -2213,11 +1607,11 @@ Object.entries(shelfInputs).forEach(([key, input]) => {
     else if (key === 'height') candidate.height = Math.max(0.5, Math.min(30, value / 100));
     else if (key === 'levels') candidate.levels = Math.max(1, Math.min(20, Math.round(value)));
     else candidate[key] = value;
-    if (!shelfFitsRoom(candidate)) {
+    if (!shelfFitsRoom(candidate, length, width, WALL_CLEARANCE)) {
       syncShelfPanel();
       return;
     }
-    keepShelfOnFloor(candidate);
+    keepShelfOnFloor(candidate, length, width, WALL_CLEARANCE);
     if (hasShelfCollision(candidate)) {
       syncShelfPanel();
       return;
@@ -2412,13 +1806,15 @@ canvas.addEventListener('pointermove', event => {
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       const levelY = shelfLevelY(shelf, focusedLevelIndex) + 0.025;
-      const delta = screenDeltaToWorld(
+      const delta = convertScreenDeltaToWorld(
         shelf,
         x - productPointer.lastX,
         y - productPointer.lastY,
         levelY,
         product.x,
-        product.z
+        product.z,
+        currentCamera,
+        project3D
       );
       const angle = shelf.rotation * Math.PI / 180;
       const localX = delta.x * Math.cos(angle) + delta.z * Math.sin(angle);
@@ -2448,10 +1844,15 @@ canvas.addEventListener('pointermove', event => {
     const rulerAnchor = isXRuler
       ? { x: length / 2, z: rulerXOffsetZ, rotation: 0 }
       : { x: rulerZOffsetX, z: width / 2, rotation: 0 };
-    const delta = screenDeltaToWorld(
+    const delta = convertScreenDeltaToWorld(
       rulerAnchor,
       x - rulerPointer.lastX,
-      y - rulerPointer.lastY
+      y - rulerPointer.lastY,
+      0,
+      0,
+      0,
+      currentCamera,
+      project3D
     );
     if (isXRuler) rulerXOffsetZ = Math.max(0.05, Math.min(width - 0.05, rulerXOffsetZ + delta.z));
     else rulerZOffsetX = Math.max(0.05, Math.min(length - 0.05, rulerZOffsetX + delta.x));
@@ -2489,7 +1890,7 @@ canvas.addEventListener('pointermove', event => {
     const rect = canvas.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
-    const delta = screenDeltaToWorld(person, x - personPointer.lastX, y - personPointer.lastY);
+    const delta = convertScreenDeltaToWorld(person, x - personPointer.lastX, y - personPointer.lastY, 0, 0, 0, currentCamera, project3D);
     const margin = 0.28;
     person.x = Math.max(margin, Math.min(length - margin, person.x + delta.x));
     person.z = Math.max(margin, Math.min(width - margin, person.z + delta.z));
@@ -2506,7 +1907,7 @@ canvas.addEventListener('pointermove', event => {
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
-  const delta = screenDeltaToWorld(shelf, x - shelfPointer.lastX, y - shelfPointer.lastY);
+  const delta = convertScreenDeltaToWorld(shelf, x - shelfPointer.lastX, y - shelfPointer.lastY, 0, 0, 0, currentCamera, project3D);
   moveShelfBy(shelf, delta.x, delta.z);
   shelfPointer.lastX = x;
   shelfPointer.lastY = y;
@@ -2560,7 +1961,7 @@ document.addEventListener('keydown', event => {
 
 function refreshShelvesAfterResize() {
   shelves.forEach(shelf => {
-    keepShelfOnFloor(shelf);
+    keepShelfOnFloor(shelf, length, width, WALL_CLEARANCE);
     if (!hasShelfCollision(shelf)) return;
     const bounds = shelfBounds(shelf);
     if (bounds.halfX * 2 > length || bounds.halfZ * 2 > width) return;
