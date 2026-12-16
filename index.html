@@ -26,6 +26,15 @@
     <div class="axis-legend" aria-hidden="true"><span><i class="axis-x"></i> X</span><span><i class="axis-z"></i> Z</span></div>
     <button type="button" id="exitShelfView" class="exit-shelf-view" hidden>← Volver al plano de bodega</button>
     <div id="levelViewInfo" class="level-view-info" hidden></div>
+    <form id="productSearchForm" class="product-search" role="search">
+      <label for="productSearchInput">Encontrar producto</label>
+      <div class="product-search-controls">
+        <input id="productSearchInput" type="search" placeholder="Buscar por código…" autocomplete="off" />
+        <button type="submit">Buscar</button>
+        <button type="button" id="clearProductSearch" class="product-search-clear" aria-label="Limpiar búsqueda" title="Limpiar búsqueda">×</button>
+      </div>
+      <p id="productSearchStatus" role="status" aria-live="polite"></p>
+    </form>
     <div class="canvas-footer">
       <span><span class="grid-icon">▦</span> Cuadrícula de 1 m</span>
       <button type="button" id="toggleRulers" class="text-button ruler-toggle-button" aria-pressed="false">Mostrar reglones</button>

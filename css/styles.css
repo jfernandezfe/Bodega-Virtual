@@ -36,6 +36,18 @@ button, input { font: inherit; }
 .exit-shelf-view[hidden] { display: none; }
 .level-view-info { position: absolute; z-index: 4; top: 130px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); padding: 8px 12px; border: 1px solid #dfe5e9; border-radius: 8px; color: #53616e; background: rgba(255,255,255,.94); box-shadow: 0 4px 14px #24364418; font-size: 10px; text-align: center; pointer-events: none; }
 .level-view-info[hidden] { display: none; }
+.product-search { position: absolute; z-index: 3; top: 84px; left: 50%; width: min(390px, calc(100vw - 32px)); padding: 11px 12px 8px; transform: translateX(-50%); border: 1px solid rgba(75, 94, 111, .16); border-radius: 11px; background: rgba(255,255,255,.94); box-shadow: 0 8px 28px #24364418; backdrop-filter: blur(12px); }
+.product-search[hidden] { display: none; }
+.product-search > label { display: block; margin: 0 0 6px 2px; color: #596774; font-size: 10px; font-weight: 700; }
+.product-search-controls { display: flex; gap: 6px; }
+.product-search-controls input { width: 100%; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #dce3e7; border-radius: 7px; outline: none; color: #25313d; background: #fbfcfd; font-size: 12px; }
+.product-search-controls input:focus { border-color: #159b8199; box-shadow: 0 0 0 2px #159b8112; }
+.product-search-controls button { min-width: 64px; padding: 0 10px; border: 1px solid #159b8144; border-radius: 7px; color: #087e69; background: #eaf7f3; font-size: 10px; font-weight: 700; cursor: pointer; }
+.product-search-controls button:hover { background: #def2ec; }
+.product-search-controls .product-search-clear { min-width: 34px; padding: 0; border-color: #dce3e7; color: #687681; background: #fff; font-size: 20px; font-weight: 400; }
+.product-search > p { min-height: 0; margin: 6px 2px 0; color: #687681; font-size: 10px; line-height: 1.4; }
+.product-search > p:empty { display: none; }
+.product-search > p.is-error { color: #a84e4e; }
 .topbar { position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 72px; padding: 0 30px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(69, 87, 102, .09); background: rgba(255,255,255,.68); backdrop-filter: blur(12px); pointer-events: none; }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: #25313d; font: 700 16px 'Manrope', sans-serif; letter-spacing: -.4px; pointer-events: auto; }
 .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; color: white; background: #159b81; font-size: 17px; }
@@ -114,6 +126,7 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
   .axis-legend { top: auto; bottom: 76px; left: 16px; }
   .exit-shelf-view { top: 70px; max-width: calc(100vw - 24px); white-space: nowrap; }
   .level-view-info { top: 110px; }
+  .product-search { top: 68px; width: min(360px, calc(100vw - 24px)); padding: 9px 10px 7px; }
   .canvas-hint { left: 12px; bottom: 16px; padding: 8px; font-size: 9px; }
   .canvas-footer { right: 12px; bottom: 15px; gap: 8px; font-size: 9px; }
   .text-button { padding: 7px; font-size: 9px; }

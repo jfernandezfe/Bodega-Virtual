@@ -105,6 +105,14 @@ const productInputs = {
 const addProductButton = document.getElementById('addProduct');
 const deleteProductButton = document.getElementById('deleteProduct');
 const productValidationMessage = document.getElementById('productValidationMessage');
+const productSearchForm = document.getElementById('productSearchForm');
+const productSearchInput = document.getElementById('productSearchInput');
+const productSearchStatus = document.getElementById('productSearchStatus');
+const clearProductSearchButton = document.getElementById('clearProductSearch');
+let productSearchTarget = null;
+let productSearchFlight = null;
+let productSearchCameraPose = null;
+let productSearchFrame = null;
 
 function floorCells() {
   return calculateFloorCells(length, width, markedIntersection, markedIntersectionAxis, removedFloorAreas);
@@ -334,7 +342,12 @@ function drawShelves(camera) {
   faces.sort((a, b) => b.depth - a.depth);
   faces.forEach(face => {
     if (face.product) {
-      polygon(face.points, face.fill, face.product.id === selectedProductId ? '#073f36' : 'rgba(35,49,61,.65)', face.product.id === selectedProductId ? 2 : 0.8);
+      const searchHighlighted = productSearchTarget?.product.id === face.product.id;
+      polygon(face.points, face.fill, searchHighlighted ? '#b42318' : face.product.id === selectedProductId ? '#073f36' : 'rgba(35,49,61,.65)', searchHighlighted || face.product.id === selectedProductId ? 2 : 0.8);
+      if (searchHighlighted) {
+        const blink = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+        polygon(face.points, `rgba(239, 68, 68, ${0.18 + blink * 0.32})`, null);
+      }
       return;
     }
     const highlighted = focusedShelfId === null && !face.locked && (face.selected || face.hovered);
@@ -849,6 +862,64 @@ function floorOutlineEdges() {
   });
 }
 
+function drawProductSearchGuide() {
+  if (productSearchTarget && productSearchFrame === null) {
+    productSearchFrame = requestAnimationFrame(animateProductSearch);
+  }
+}
+
+function drawProductSearchHighlight(camera) {
+  const target = productSearchTarget;
+  if (!target) return;
+
+  const { shelf, product, level } = target;
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+  const shelfBottom = shelfCorners(shelf, 0).map(point => project3D(point.x, point.y, point.z, camera));
+  const shelfTop = shelfCorners(shelf, shelf.height).map(point => project3D(point.x, point.y, point.z, camera));
+
+  ctx.save();
+  ctx.beginPath();
+  shelfBottom.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+  ctx.closePath();
+  shelfTop.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+  ctx.closePath();
+  for (let index = 0; index < 4; index++) {
+    ctx.moveTo(shelfBottom[index].x, shelfBottom[index].y);
+    ctx.lineTo(shelfTop[index].x, shelfTop[index].y);
+  }
+  ctx.strokeStyle = `rgba(239, 48, 58, ${0.55 + pulse * 0.35})`;
+  ctx.lineWidth = 3;
+  ctx.shadowColor = '#ff2638';
+  ctx.shadowBlur = 12 + pulse * 12;
+  ctx.stroke();
+  ctx.restore();
+
+  const angle = shelf.rotation * Math.PI / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const bottomY = (level === -1 ? 0.003 : shelfLevelY(shelf, level) + 0.025) + (product.dropOffset || 0);
+  const localCorners = [
+    [-product.length / 2, 0, -product.width / 2], [product.length / 2, 0, -product.width / 2],
+    [product.length / 2, 0, product.width / 2], [-product.length / 2, 0, product.width / 2],
+    [-product.length / 2, product.height, -product.width / 2], [product.length / 2, product.height, -product.width / 2],
+    [product.length / 2, product.height, product.width / 2], [-product.length / 2, product.height, product.width / 2]
+  ];
+  const points = localCorners.map(([x, y, z]) => project3D(
+    shelf.x + (product.x + x) * cos - (product.z + z) * sin,
+    bottomY + y,
+    shelf.z + (product.x + x) * sin + (product.z + z) * cos,
+    camera
+  ));
+  const faces = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
+  ctx.save();
+  ctx.shadowColor = '#ff1f35';
+  ctx.shadowBlur = 18 + pulse * 16;
+  faces.forEach(face => {
+    polygon(face.map(index => points[index]), `rgba(255, 36, 52, ${0.24 + pulse * 0.2})`, `rgba(190, 12, 30, ${0.85 + pulse * 0.15})`, 2.5);
+  });
+  ctx.restore();
+}
+
 function draw() {
   if (!canvas.width || !canvas.height) return;
   const w = canvas.width / pixelRatio;
@@ -890,15 +961,17 @@ function draw() {
   drawIntersectionPoint(camera);
   drawDimensionLabel(ctx, project(length / 2, 0, camera), `${formatNumber(length)} m`, w, h);
   drawDimensionLabel(ctx, project(0, width / 2, camera), `${formatNumber(width)} m`, w, h);
+  drawProductSearchHighlight(camera);
+  drawProductSearchGuide();
 }
 
-function createCamera(w, h) {
-  return createViewCamera(w, h, {
+function createCamera(w, h, zoom = view.zoom, cameraView = {}) {
+  const camera = createViewCamera(w, h, {
     shelves,
     focusedShelfId,
     focusedLevelIndex,
     shelfLevelY,
-    zoom: view.zoom,
+    zoom,
     floorAreaPicking,
     markedIntersection,
     markedIntersectionAxis,
@@ -906,11 +979,13 @@ function createCamera(w, h) {
     roomWidth: width,
     focusedCameraAngle,
     focusedCameraElevation,
-    angle: view.angle,
-    elevation: view.elevation,
-    panX: view.panX,
+    angle: cameraView.angle ?? view.angle,
+    elevation: cameraView.elevation ?? view.elevation,
+    panX: cameraView.panX ?? view.panX,
     panY: view.panY
   });
+  if (productSearchCameraPose) Object.assign(camera, productSearchCameraPose);
+  return camera;
 }
 
 function enterShelfView(shelf) {
@@ -978,7 +1053,143 @@ function exitShelfView() {
 
 exitShelfViewButton.addEventListener('click', exitShelfView);
 
+function animateProductSearch(now) {
+  if (!productSearchTarget) {
+    productSearchFrame = null;
+    return;
+  }
+  if (productSearchFlight) {
+    const flight = productSearchFlight;
+    const progress = Math.min(1, (now - flight.startedAt) / flight.duration);
+    const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - ((-2 * progress + 2) ** 3) / 2;
+    const interpolate = (from, to) => from + (to - from) * eased;
+    view.zoom = interpolate(flight.fromZoom, flight.toZoom);
+    view.panX = interpolate(flight.fromPanX, flight.toPanX);
+    view.panY = interpolate(flight.fromPanY, flight.toPanY);
+    view.angle = interpolate(flight.fromAngle, flight.toAngle);
+    view.elevation = interpolate(flight.fromElevation, flight.toElevation);
+    productSearchCameraPose = {
+      targetX: interpolate(flight.fromPose.targetX, flight.toPose.targetX),
+      targetY: interpolate(flight.fromPose.targetY, flight.toPose.targetY),
+      targetZ: interpolate(flight.fromPose.targetZ, flight.toPose.targetZ),
+      distance: interpolate(flight.fromPose.distance, flight.toPose.distance)
+    };
+    if (progress >= 1) {
+      view.zoom = flight.toZoom;
+      view.panX = flight.toPanX;
+      view.panY = flight.toPanY;
+      view.angle = flight.toAngle;
+      view.elevation = flight.toElevation;
+      productSearchCameraPose = { ...flight.toPose };
+      targetAngle = flight.toAngle;
+      targetElevation = flight.toElevation;
+      productSearchFlight = null;
+    }
+  }
+  draw();
+  productSearchFrame = requestAnimationFrame(animateProductSearch);
+}
+
+function startProductSearch(code) {
+  const query = code.trim().toLocaleLowerCase();
+  productSearchStatus.classList.remove('is-error');
+  if (!query) {
+    productSearchStatus.textContent = 'Escribe el código del producto que quieres encontrar.';
+    return;
+  }
+  const matches = shelves.flatMap(shelf => Object.entries(shelf.products || {}).flatMap(([level, items]) =>
+    (Array.isArray(items) ? items : []).filter(product => product.code.trim().toLocaleLowerCase().includes(query))
+      .map(product => ({ shelf, product, level: Number(level) }))
+  ));
+  if (!matches.length) {
+    productSearchStatus.classList.add('is-error');
+    productSearchStatus.textContent = `No se encontró ningún producto con el código «${code.trim()}».`;
+    return;
+  }
+  if (matches.length > 1) {
+    productSearchStatus.classList.add('is-error');
+    productSearchStatus.textContent = `Hay ${matches.length} coincidencias. Escribe más caracteres para precisar el código.`;
+    return;
+  }
+
+  const match = matches[0];
+  const shelf = match.shelf;
+  const angleRadians = shelf.rotation * Math.PI / 180;
+  const frontNormal = { x: -Math.sin(angleRadians), z: Math.cos(angleRadians) };
+  const roomRayDistance = direction => {
+    const xDistance = direction.x > 1e-6 ? (length - shelf.x) / direction.x
+      : direction.x < -1e-6 ? -shelf.x / direction.x : Infinity;
+    const zDistance = direction.z > 1e-6 ? (width - shelf.z) / direction.z
+      : direction.z < -1e-6 ? -shelf.z / direction.z : Infinity;
+    return Math.min(xDistance, zDistance);
+  };
+  const oppositeNormal = { x: -frontNormal.x, z: -frontNormal.z };
+  const towardRoom = roomRayDistance(frontNormal) >= roomRayDistance(oppositeNormal) ? frontNormal : oppositeNormal;
+  const shelfAngle = Math.atan2(towardRoom.x, towardRoom.z);
+  const wallDistance = roomRayDistance(towardRoom);
+  const searchDistance = Math.max(0.15, Math.min(wallDistance - 0.08, shelf.width / 2 + Math.max(0.3, Math.min(2.5, (wallDistance - shelf.width / 2) * 0.7))));
+  const canvasWidth = canvas.width / pixelRatio;
+  const canvasHeight = canvas.height / pixelRatio;
+  const fitFocal = Math.min(canvasWidth * 0.72 / shelf.length, canvasHeight * 0.72 / shelf.height) * searchDistance;
+  const fitZoom = Math.max(0.5, Math.min(40, fitFocal / (Math.min(canvasWidth, canvasHeight) * 1.1)));
+  const fromPose = currentCamera
+    ? { targetX: currentCamera.targetX, targetY: currentCamera.targetY, targetZ: currentCamera.targetZ, distance: currentCamera.distance }
+    : { targetX: length / 2, targetY: 0, targetZ: width / 2, distance: Math.max(length, width) * 1.45 + 7 };
+  const toPose = { targetX: shelf.x, targetY: shelf.height / 2, targetZ: shelf.z, distance: searchDistance };
+  productSearchCameraPose = { ...fromPose };
+  focusedShelfId = null;
+  focusedLevelIndex = null;
+  selectedShelfLevelIndex = null;
+  hoveredLevelIndex = null;
+  selectedProductId = match.product.id;
+  exitShelfViewButton.hidden = true;
+  levelViewInfo.hidden = true;
+  syncProductPanel();
+  productSearchTarget = match;
+  productSearchStatus.textContent = `Encontrado: ${match.product.code} · ${match.shelf.name || match.shelf.identifier}. Vista frontal ampliada; producto y repisa resaltados.`;
+
+  if (zoomFrame !== null) cancelAnimationFrame(zoomFrame);
+  zoomFrame = null;
+  const targetZoom = fitZoom;
+  const targetAngle = shelfAngle;
+  const targetElevation = 0.16;
+  productSearchFlight = {
+    startedAt: performance.now(),
+    duration: 2100,
+    fromZoom: view.zoom,
+    toZoom: targetZoom,
+    fromPanX: view.panX,
+    toPanX: 0,
+    fromPanY: view.panY,
+    toPanY: 0,
+    fromAngle: view.angle,
+    toAngle: targetAngle,
+    fromElevation: view.elevation,
+    toElevation: targetElevation,
+    fromPose,
+    toPose
+  };
+  if (productSearchFrame !== null) cancelAnimationFrame(productSearchFrame);
+  productSearchFrame = requestAnimationFrame(animateProductSearch);
+}
+
+productSearchForm.addEventListener('submit', event => {
+  event.preventDefault();
+  startProductSearch(productSearchInput.value);
+});
+clearProductSearchButton.addEventListener('click', () => {
+  productSearchTarget = null;
+  productSearchFlight = null;
+  if (productSearchFrame !== null) cancelAnimationFrame(productSearchFrame);
+  productSearchFrame = null;
+  productSearchInput.value = '';
+  productSearchStatus.textContent = '';
+  productSearchStatus.classList.remove('is-error');
+  draw();
+});
+
 function resetView() {
+  productSearchCameraPose = null;
   view.angle = -0.68;
   view.elevation = 0.83;
   targetAngle = view.angle;
@@ -1502,11 +1713,17 @@ setupWarehouseFileHandlers({
     selectedProductId = null;
     selectedShelfId = null;
     hoveredShelfId = null;
-    focusedShelfId = null;
-    focusedLevelIndex = null;
-    selectedShelfLevelIndex = null;
-    hoveredLevelIndex = null;
-    exitShelfViewButton.hidden = true;
+         focusedShelfId = null;
+     focusedLevelIndex = null;
+     selectedShelfLevelIndex = null;
+     hoveredLevelIndex = null;
+     productSearchTarget = null;
+     productSearchFlight = null;
+     if (productSearchFrame !== null) cancelAnimationFrame(productSearchFrame);
+     productSearchFrame = null;
+     productSearchStatus.textContent = '';
+     exitShelfViewButton.hidden = true;
+
     levelViewInfo.hidden = true;
     document.getElementById('addPerson').disabled = Boolean(person);
     document.getElementById('removePerson').disabled = !person;
