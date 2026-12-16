@@ -200,6 +200,7 @@ function drawLine(a, b, color, lineWidth = 1) {
 }
 
 function shelfLevelY(shelf, level) {
+  if (level === -1) return 0;
   if (Array.isArray(shelf.levelPositions) && shelf.levelPositions.length === shelf.levels) {
     return shelf.levelPositions[level] * shelf.height;
   }
@@ -318,7 +319,12 @@ function drawShelves(camera) {
     const post = Math.min(0.08, shelf.width / 10, shelf.length / 10);
     const dropOffset = shelf.dropOffset || 0;
     const corners = shelfCorners(shelf);
+    if (focusedShelfId !== null) {
+      const groundCorners = shelfLevelSurfaceCorners(shelf, -1, camera);
+      faces.push({ points: groundCorners, depth: groundCorners.reduce((sum, point) => sum + point.depth, 0) / groundCorners.length, fill: 'rgba(216,229,223,.72)', selected: false, hovered: false, locked: true });
+    }
     corners.forEach(corner => addShelfCuboid(faces, shelf, corner.x, shelf.height / 2 + dropOffset, corner.z, post, shelf.height, post));
+    drawShelfProducts(shelf, -1, camera, faces);
     for (let level = 0; level < shelf.levels; level++) {
       const y = shelfLevelY(shelf, level);
       addShelfCuboid(faces, shelf, shelf.x, y + dropOffset, shelf.z, shelf.length, Math.min(0.04, shelf.height / 5), shelf.width);
@@ -336,6 +342,7 @@ function drawShelves(camera) {
     polygon(face.points, face.fill, highlighted ? outline : 'rgba(55,78,72,.48)', highlighted ? 1.8 : 0.7);
   });
   shelves.filter(shelf => focusedShelfId === null || shelf.id === focusedShelfId).forEach(shelf => {
+    drawShelfProductLabels(shelf, -1, camera);
     for (let level = 0; level < shelf.levels; level++) drawShelfProductLabels(shelf, level, camera);
   });
   if (focusedShelfId !== null) {
@@ -347,7 +354,7 @@ function drawShelves(camera) {
 
 function shelfLevelSurfaceCorners(shelf, level, camera) {
   const thickness = Math.min(0.04, shelf.height / 5);
-  const y = shelfLevelY(shelf, level) + thickness / 2 + 0.003;
+  const y = level === -1 ? 0.003 : shelfLevelY(shelf, level) + thickness / 2 + 0.003;
   const angle = shelf.rotation * Math.PI / 180;
   const point = (localX, localZ) => project3D(
     shelf.x + localX * Math.cos(angle) - localZ * Math.sin(angle),
@@ -389,8 +396,8 @@ function selectedProduct() {
 function drawShelfProducts(shelf, level, camera, combinedFaces = null) {
   const items = productLevelItems(shelf, level);
   const faces = [];
-  items.forEach(product => {
-          const bottomY = shelfLevelY(shelf, level) + 0.025 + (product.dropOffset || 0);
+      items.forEach(product => {
+    const bottomY = (level === -1 ? 0.003 : shelfLevelY(shelf, level) + 0.025) + (product.dropOffset || 0);
 
     const angle = shelf.rotation * Math.PI / 180;
     const cos = Math.cos(angle);
@@ -568,8 +575,8 @@ function animateProductDrop(product) {
 
 function drawShelfLevelSurface(shelf, level, camera) {
   activeCamera = camera;
-  const thickness = Math.min(0.04, shelf.height / 5);
-  const y = shelfLevelY(shelf, level) + thickness / 2 + 0.003;
+  const thickness = level === -1 ? 0 : Math.min(0.04, shelf.height / 5);
+  const y = level === -1 ? 0.003 : shelfLevelY(shelf, level) + thickness / 2 + 0.003;
   const angle = shelf.rotation * Math.PI / 180;
   const point = (localX, localZ) => project3D(
     shelf.x + localX * Math.cos(angle) - localZ * Math.sin(angle),
@@ -919,7 +926,8 @@ function enterShelfView(shelf) {
   targetZoom = 1;
   exitShelfViewButton.textContent = '← Volver al plano de bodega';
   exitShelfViewButton.hidden = false;
-  levelViewInfo.hidden = true;
+  levelViewInfo.textContent = 'Haz doble clic en la superficie a nivel del suelo para colocar productos bajo la repisa.';
+  levelViewInfo.hidden = false;
   syncProductPanel();
   draw();
 }
@@ -936,7 +944,9 @@ function enterShelfLevelView(shelf, level) {
   view.zoom = 1;
   targetZoom = 1;
   const spacing = shelf.levels > 1 ? `${formatNumber((shelf.height - 0.16) / (shelf.levels - 1))} m` : 'no aplica';
-  levelViewInfo.textContent = `Piso ${level + 1} de ${shelf.levels} · ${formatNumber(shelf.length)} × ${formatNumber(shelf.width)} m · Separación vertical: ${spacing}`;
+  levelViewInfo.textContent = level === -1
+    ? `Suelo hipotético de bodega · ${formatNumber(shelf.length)} × ${formatNumber(shelf.width)} m · Superficie plana sin relieve`
+    : `Piso ${level + 1} de ${shelf.levels} · ${formatNumber(shelf.length)} × ${formatNumber(shelf.width)} m · Separación vertical: ${spacing}`;
   levelViewInfo.hidden = false;
   selectedProductId = null;
   syncProductPanel();
@@ -952,11 +962,13 @@ function exitShelfView() {
     focusedLevelIndex = null;
     selectedProductId = null;
     syncProductPanel();
-    levelViewInfo.hidden = true;
+    levelViewInfo.textContent = 'Haz doble clic en la superficie a nivel del suelo para colocar productos bajo la repisa.';
+    levelViewInfo.hidden = false;
     exitShelfViewButton.textContent = '← Volver al plano de bodega';
   } else {
     focusedShelfId = null;
     exitShelfViewButton.hidden = true;
+    levelViewInfo.hidden = true;
   }
   view.zoom = 1;
   targetZoom = 1;
@@ -1630,6 +1642,12 @@ function findLevelAt(shelf, x, y) {
   const thickness = Math.min(0.04, shelf.height / 5);
   let bestLevel = null;
   let bestDistance = Infinity;
+  const groundCorners = shelfLevelSurfaceCorners(shelf, -1, currentCamera);
+  if (pointInPolygon(x, y, groundCorners)) {
+    const groundCenter = project3D(shelf.x, 0, shelf.z, currentCamera);
+    bestLevel = -1;
+    bestDistance = Math.abs(y - groundCenter.y);
+  }
   for (let level = 0; level < shelf.levels; level++) {
     const levelY = shelfLevelY(shelf, level);
     const corners = shelfCorners(shelf, levelY + thickness / 2).concat(shelfCorners(shelf, levelY - thickness / 2));
@@ -1762,7 +1780,9 @@ canvas.addEventListener('pointerdown', event => {
       shelfLevelPointer.draggingIndex = focusedShelf.locked ? null : level;
       shelfLevelPointer.lastY = y;
       canvas.setPointerCapture(event.pointerId);
-      document.getElementById('shelfSelectionHint').textContent = `Piso ${level + 1} seleccionado · Arrástralo para moverlo o pulsa Suprimir para eliminarlo.`;
+      document.getElementById('shelfSelectionHint').textContent = level === -1
+        ? 'Suelo hipotético seleccionado · Esta superficie plana no se puede mover ni eliminar.'
+        : `Piso ${level + 1} seleccionado · Arrástralo para moverlo o pulsa Suprimir para eliminarlo.`;
       draw();
       event.preventDefault();
       event.stopImmediatePropagation();

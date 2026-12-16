@@ -14,12 +14,14 @@ export function productOverlaps(a, b) {
 
 export function productAvailableHeight(shelf, level) {
   const thickness = Math.min(0.04, shelf.height / 5);
+  if (level === -1) return Math.max(0, shelfLevelY(shelf, 0) - thickness / 2);
   const floorTop = shelfLevelY(shelf, level) + thickness / 2;
   const nextLevelY = level < shelf.levels - 1 ? shelfLevelY(shelf, level + 1) : shelf.height;
   return Math.max(0, nextLevelY - floorTop - (level < shelf.levels - 1 ? thickness / 2 : 0));
 }
 
 function shelfLevelY(shelf, level) {
+  if (level === -1) return 0;
   if (Array.isArray(shelf.levelPositions) && shelf.levelPositions.length === shelf.levels) {
     return shelf.levelPositions[level] * shelf.height;
   }

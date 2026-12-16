@@ -111,7 +111,7 @@ export function setupWarehouseFileHandlers({
         }
         Object.entries(item.products || {}).forEach(([levelKey, products]) => {
           const level = Number(levelKey);
-          if (!Number.isInteger(level) || level < 0 || level >= shelf.levels || !Array.isArray(products)) {
+          if (!Number.isInteger(level) || level < -1 || level >= shelf.levels || !Array.isArray(products)) {
             throw new Error('Un piso contiene una lista de productos no válida.');
           }
           shelf.products[level] = products.map(product => {
