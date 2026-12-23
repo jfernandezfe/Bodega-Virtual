@@ -85,7 +85,7 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
 .window-actions { display: flex; gap: 4px; margin-left: auto; }
 .window-button { width: 27px; height: 27px; padding: 0; border: 1px solid #e2e7ea; border-radius: 6px; color: #65727e; background: #fff; font-size: 17px; line-height: 1; cursor: pointer; }
 .window-button:hover { color: var(--accent); border-color: #159b8166; background: #f4fbf9; }
-.panel-content { padding-top: 23px; }
+.panel-content { max-height: 700px; overflow: hidden; padding-top: 23px; opacity: 1; transform: translateY(0); transition: max-height .24s ease, padding-top .24s ease, opacity .18s ease, transform .24s ease, visibility .24s; }
 .measure-card { margin-bottom: 17px; }
 .field-label { display: block; margin-bottom: 8px; color: #475562; font-size: 11px; font-weight: 600; }
 .field-label span { margin-left: 4px; color: #8a959e; font-weight: 400; }
@@ -107,7 +107,9 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
 .panel-bottom { position: absolute; right: 19px; bottom: 16px; left: 19px; padding-top: 11px; border-top: 1px solid #e8ecee; color: #7f8b95; font-size: 9px; }
 .save-dot { width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px; }
 .settings-panel.is-minimized { padding-bottom: 18px; }
-.settings-panel.is-minimized .panel-content, .settings-panel.is-minimized .panel-bottom { display: none; }
+.settings-panel.is-minimized .panel-content { max-height: 0; padding-top: 0; opacity: 0; transform: translateY(-7px); visibility: hidden; }
+.panel-bottom { transition: opacity .18s ease, transform .24s ease, visibility .24s; }
+.settings-panel.is-minimized .panel-bottom { opacity: 0; transform: translateY(-5px); visibility: hidden; }
 .settings-panel.is-maximized { top: 88px; right: 20px; bottom: 20px; width: min(460px, calc(100vw - 40px)); padding: 22px 24px 58px; overflow-y: auto; }
 .settings-panel.is-maximized .panel-content { padding-top: 30px; }
 .settings-panel.is-maximized .measure-card { margin-bottom: 23px; }
@@ -146,11 +148,11 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
 .warehouse-actions .export-warehouse-button:hover { border-color: #159b8166; background: #eaf7f3; }
 
 /* Shelf editor is independent of the warehouse-dimensions panel. */
-.shelf-panel { position: absolute; z-index: 3; top: 94px; left: 26px; width: 292px; padding: 18px 19px; border: 1px solid rgba(75, 94, 111, .17); border-radius: 13px; background: rgba(255,255,255,.94); box-shadow: 0 16px 48px #2436441c, 0 2px 8px #2436440b; backdrop-filter: blur(15px); }
+.shelf-panel { position: absolute; z-index: 3; top: 94px; left: 26px; width: 292px; padding: 18px 19px; border: 1px solid rgba(75, 94, 111, .17); border-radius: 13px; background: rgba(255,255,255,.94); box-shadow: 0 16px 48px #2436441c, 0 2px 8px #2436440b; backdrop-filter: blur(15px); transition: padding-bottom .24s ease; }
 .shelf-heading { display: flex; align-items: center; gap: 10px; }
 .shelf-heading h2 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; }
 .shelf-heading .window-button { flex: 0 0 27px; }
-.shelf-content { padding-top: 17px; }
+.shelf-content { max-height: 700px; overflow: hidden; padding-top: 17px; opacity: 1; transform: translateY(0); transition: max-height .24s ease, padding-top .24s ease, opacity .18s ease, transform .24s ease, visibility .24s; }
 .add-shelf-button { width: 100%; min-height: 38px; border: 1px solid #159b8144; border-radius: 7px; color: #087e69; background: #eaf7f3; font-size: 12px; font-weight: 700; cursor: pointer; }
 .add-shelf-button:hover { background: #def2ec; }
 .export-warehouse-button { width: 100%; min-height: 34px; margin-top: 7px; border: 1px solid #dce3e7; border-radius: 7px; color: #53616e; background: #fff; font-size: 10px; font-weight: 600; cursor: pointer; }
@@ -172,7 +174,7 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
 .shelf-actions button:disabled { opacity: .45; cursor: default; }
 .shelf-actions .delete-shelf { margin-left: auto; color: #a84e4e; }
 .shelf-panel.is-minimized { padding-bottom: 18px; }
-.shelf-panel.is-minimized .shelf-content { display: none; }
+.shelf-panel.is-minimized .shelf-content { max-height: 0; padding-top: 0; opacity: 0; transform: translateY(-7px); visibility: hidden; }
 @media (max-width: 600px) {
   .shelf-panel { top: auto; right: 10px; bottom: 76px; left: 10px; width: auto; max-height: 43vh; overflow-y: auto; padding: 13px 15px; }
   .shelf-content { padding-top: 10px; }
@@ -180,7 +182,8 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
 }
 
 .shelf-panel.is-level-view { display: none; }
-.product-panel-window { position: absolute; z-index: 3; top: 94px; left: 26px; width: 310px; max-height: calc(100vh - 120px); overflow-y: auto; padding: 18px 19px; border: 1px solid rgba(75, 94, 111, .17); border-radius: 13px; background: rgba(255,255,255,.95); box-shadow: 0 16px 48px #2436441c, 0 2px 8px #2436440b; backdrop-filter: blur(15px); }
+.product-panel-window { position: absolute; z-index: 3; top: 94px; left: 26px; width: 310px; max-height: calc(100vh - 120px); overflow-y: auto; padding: 18px 19px; border: 1px solid rgba(75, 94, 111, .17); border-radius: 13px; background: rgba(255,255,255,.95); box-shadow: 0 16px 48px #2436441c, 0 2px 8px #2436440b; backdrop-filter: blur(15px); opacity: 0; transform: translateY(8px); transition: opacity .2s ease, transform .24s ease; }
+.product-panel-window.is-open { opacity: 1; transform: translateY(0); }
 .product-panel-window[hidden] { display: none; }
 .product-panel-heading { display: flex; align-items: center; gap: 10px; }
 .product-panel-heading h2 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; }
@@ -194,4 +197,7 @@ h1 { margin: 0 0 3px; color: #26323e; font: 700 14px 'Manrope', sans-serif; lett
 .product-validation:empty { display: none; }
 @media (max-width: 600px) {
   .product-panel-window { top: auto; right: 10px; bottom: 76px; left: 10px; width: auto; max-height: 43vh; padding: 13px 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-panel, .panel-content, .panel-bottom, .shelf-panel, .shelf-content, .product-panel-window { transition-duration: .01ms; }
 }

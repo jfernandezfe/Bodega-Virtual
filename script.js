@@ -57,6 +57,7 @@ const WALL_CLEARANCE = 0.02;
 const shelfPointer = { draggingId: null, lastX: 0, lastY: 0 };
 const rulerPointer = { dragging: null, lastX: 0, lastY: 0 };
 let rulersVisible = false;
+let rulersReversed = false;
 let centimetersVisible = true;
 let rulerXOffsetZ = 0.2;
 let rulerZOffsetX = 0.2;
@@ -74,6 +75,7 @@ const selectFloorAreaButton = document.getElementById('selectFloorArea');
 const deleteFloorAreaButton = document.getElementById('deleteFloorArea');
 const floorEditStatus = document.getElementById('floorEditStatus');
 const toggleRulersButton = document.getElementById('toggleRulers');
+const reverseRulersButton = document.getElementById('reverseRulers');
 const toggleCentimetersButton = document.getElementById('toggleCentimeters');
 const shelfInputs = {
   length: document.getElementById('shelfLength'),
@@ -85,6 +87,7 @@ const shelfInputs = {
 };
 const shelfPanel = document.getElementById('shelfPanel');
 const productPanelWindow = document.getElementById('productPanelWindow');
+let productPanelCloseTimer = null;
 const shelfLockButton = document.getElementById('shelfLockButton');
 const duplicateShelfButton = document.getElementById('duplicateShelfButton');
 const shelfNameInput = document.getElementById('shelfName');
@@ -506,7 +509,20 @@ function updateProductDimensionFeedback() {
 function syncProductPanel() {
   const shelf = currentProductShelf();
   const levelViewOpen = Boolean(shelf && focusedLevelIndex !== null);
-  productPanelWindow.hidden = !levelViewOpen;
+  if (levelViewOpen) {
+    clearTimeout(productPanelCloseTimer);
+    productPanelCloseTimer = null;
+    if (productPanelWindow.hidden) {
+      productPanelWindow.hidden = false;
+      requestAnimationFrame(() => productPanelWindow.classList.add('is-open'));
+    }
+  } else if (!productPanelWindow.hidden && productPanelCloseTimer === null) {
+    productPanelWindow.classList.remove('is-open');
+    productPanelCloseTimer = setTimeout(() => {
+      productPanelWindow.hidden = true;
+      productPanelCloseTimer = null;
+    }, 240);
+  }
   shelfPanel.classList.toggle('is-level-view', levelViewOpen);
   const enabled = levelViewOpen;
   const product = enabled ? selectedProduct() : null;
@@ -681,9 +697,10 @@ function drawRuler(camera, axis, offset, dimension, roomCrossDimension) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (let meter = 0; meter <= dimension; meter += labelEvery) {
+    const labelPosition = rulersReversed ? dimension - meter : meter;
     const labelPoint = alongX
-      ? project3D(meter, 0, Math.max(0, Math.min(roomCrossDimension, offset + crossSign * 0.28)), camera)
-      : project3D(Math.max(0, Math.min(roomCrossDimension, offset + crossSign * 0.28)), 0, meter, camera);
+      ? project3D(labelPosition, 0, Math.max(0, Math.min(roomCrossDimension, offset + crossSign * 0.28)), camera)
+      : project3D(Math.max(0, Math.min(roomCrossDimension, offset + crossSign * 0.28)), 0, labelPosition, camera);
     const label = centimetersVisible && !farView ? `${meter} m · ${meter * 100} cm` : `${meter} m`;
     const labelWidth = ctx.measureText(label).width + 8;
     ctx.fillStyle = 'rgba(255,255,255,.94)';
@@ -1305,8 +1322,15 @@ toggleRulersButton.addEventListener('click', () => {
   toggleRulersButton.textContent = rulersVisible ? 'Ocultar reglones' : 'Mostrar reglones';
   toggleRulersButton.setAttribute('aria-pressed', String(rulersVisible));
   toggleRulersButton.classList.toggle('is-active', rulersVisible);
+  reverseRulersButton.disabled = !rulersVisible;
   if (!rulersVisible) { floorAreaPicking = false; pointPlacementMode = false; hoveredFloorArea = null; selectedFloorArea = null; }
   updateFloorEditControls();
+  draw();
+});
+reverseRulersButton.addEventListener('click', () => {
+  rulersReversed = !rulersReversed;
+  reverseRulersButton.textContent = rulersReversed ? 'Restaurar medidas' : 'Invertir medidas';
+  reverseRulersButton.setAttribute('aria-pressed', String(rulersReversed));
   draw();
 });
 markIntersectionButton.addEventListener('click', () => {
@@ -1337,6 +1361,9 @@ updateFloorEditControls();
 toggleRulersButton.textContent = 'Mostrar reglones';
 toggleRulersButton.setAttribute('aria-pressed', 'false');
 toggleRulersButton.classList.remove('is-active');
+reverseRulersButton.disabled = true;
+reverseRulersButton.textContent = 'Invertir medidas';
+reverseRulersButton.setAttribute('aria-pressed', 'false');
 toggleCentimetersButton.addEventListener('click', () => {
   centimetersVisible = !centimetersVisible;
   toggleCentimetersButton.textContent = centimetersVisible ? 'Ocultar cm' : 'Mostrar cm';
