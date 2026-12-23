@@ -13,7 +13,13 @@ import { findProductPlacement, productCodeExists, productDimensionError, product
 import { setupWarehouseFileHandlers } from './js/warehouse-file.js';
 import { keepShelfOnFloor, shelfBounds, shelfCorners, shelfFitsRoom, shelfOverlapsArea, shelvesOverlap } from './js/shelves.js';
 import { findShelfPlacement, renumberShelvesForInsertion } from './js/shelf-manager.js';
-import { drawDimensionLabel, drawWarehouseFloor, drawWarehousePerson, drawWarehouseWalls } from './js/renderer.js';
+import { createEditorState } from './js/editor-state.js';
+import { createRenderScheduler } from './js/render-scheduler.js';
+import { setupNavigationEvents } from './js/navigation-events.js';
+import { createCanvasRenderer } from './js/canvas-renderer.js';
+import { createWebGLRenderer } from './js/webgl-renderer.js';
+import { createRenderController } from './js/render-controller.js';
+import { pickShelf, pickProduct, pickLevel } from './js/picking.js';
 
 const canvas = document.getElementById('floorCanvas');
 const ctx = canvas.getContext('2d');
@@ -24,18 +30,13 @@ const areaValue = document.getElementById('areaValue');
 const areaFormula = document.getElementById('areaFormula');
 const settingsPanel = document.getElementById('settingsPanel');
 
-const view = { angle: -0.68, elevation: 0.83, zoom: 1, dragging: false, panning: false, panX: 0, panY: 0, lastX: 0, lastY: 0 };
-let targetZoom = view.zoom;
-let zoomFrame = null;
-let targetAngle = view.angle;
-let targetElevation = view.elevation;
-let cameraFrame = null;
+const editorState = createEditorState();
+const { view, navigation, shelves } = editorState;
 let length = 9.6;
 let width = 6;
 let wallHeight = 3;
 let pixelRatio = 1;
 
-const shelves = [];
 let person = null;
 const personPointer = { dragging: false, lastX: 0, lastY: 0 };
 const shelfLevelPointer = { draggingIndex: null, lastY: 0 };
@@ -48,9 +49,7 @@ let focusedShelfId = null;
 let focusedLevelIndex = null;
 let focusedCameraAngle = 0;
 let focusedCameraElevation = 0.04;
-let targetFocusedCameraAngle = focusedCameraAngle;
-let targetFocusedCameraElevation = focusedCameraElevation;
-let focusedCameraFrame = null;
+
 const exitShelfViewButton = document.getElementById('exitShelfView');
 const levelViewInfo = document.getElementById('levelViewInfo');
 const WALL_CLEARANCE = 0.02;
@@ -322,11 +321,11 @@ function addShelfCuboid(faces, shelf, centerX, centerY, centerZ, sizeX, sizeY, s
 }
 
 let activeCamera = null;
-function drawShelves(camera) {
+function drawShelves(camera, overlayOnly = false) {
   if (!shelves.length) return;
   activeCamera = camera;
   const faces = [];
-  shelves.filter(shelf => focusedShelfId === null || shelf.id === focusedShelfId).forEach(shelf => {
+  if (!overlayOnly) shelves.filter(shelf => focusedShelfId === null || shelf.id === focusedShelfId).forEach(shelf => {
     const post = Math.min(0.08, shelf.width / 10, shelf.length / 10);
     const dropOffset = shelf.dropOffset || 0;
     const corners = shelfCorners(shelf);
@@ -353,15 +352,14 @@ function drawShelves(camera) {
       }
       return;
     }
-    const highlighted = focusedShelfId === null && !face.locked && (face.selected || face.hovered);
-    const outline = '#078d75';
-    polygon(face.points, face.fill, highlighted ? outline : 'rgba(55,78,72,.48)', highlighted ? 1.8 : 0.7);
+    const highlighted = focusedShelfId === null && !face.locked && face.hovered;
+    polygon(face.points, highlighted ? '#078d75' : face.fill, null);
   });
   shelves.filter(shelf => focusedShelfId === null || shelf.id === focusedShelfId).forEach(shelf => {
     drawShelfProductLabels(shelf, -1, camera);
     for (let level = 0; level < shelf.levels; level++) drawShelfProductLabels(shelf, level, camera);
   });
-  if (focusedShelfId !== null) {
+  if (!overlayOnly && focusedShelfId !== null) {
     const shelf = shelves.find(item => item.id === focusedShelfId);
     if (shelf && selectedShelfLevelIndex !== null) drawShelfLevelOutline(shelf, selectedShelfLevelIndex, camera);
     else if (shelf && hoveredLevelIndex !== null) drawShelfLevelOutline(shelf, hoveredLevelIndex, camera);
@@ -451,7 +449,11 @@ function drawShelfProducts(shelf, level, camera, combinedFaces = null) {
 function drawShelfProductLabels(shelf, level, camera) {
   productLevelItems(shelf, level).forEach(product => {
     if (!product.showLabel) return;
-    const center = project3D(shelf.x + product.x, shelfLevelY(shelf, level) + product.height + 0.04 + (product.dropOffset || 0), shelf.z + product.z, camera);
+    const angle = shelf.rotation * Math.PI / 180;
+    const center = project3D(
+      shelf.x + product.x * Math.cos(angle) - product.z * Math.sin(angle),
+      (level === -1 ? 0.003 : shelfLevelY(shelf, level) + 0.025) + product.height + 0.015 + (product.dropOffset || 0),
+      shelf.z + product.x * Math.sin(angle) + product.z * Math.cos(angle), camera);
     const label = product.code;
     ctx.font = '600 9px DM Sans, sans-serif';
     ctx.textAlign = 'center';
@@ -470,22 +472,7 @@ function drawShelfProductLabels(shelf, level, camera) {
 }
 
 function findProductAt(shelf, level, x, y) {
-  const items = productLevelItems(shelf, level);
-  for (let index = items.length - 1; index >= 0; index--) {
-    const product = items[index];
-    const angle = shelf.rotation * Math.PI / 180;
-    const corners = [
-      [-product.length / 2, -product.width / 2], [product.length / 2, -product.width / 2],
-      [product.length / 2, product.width / 2], [-product.length / 2, product.width / 2]
-    ].map(([dx, dz]) => project3D(
-      shelf.x + (product.x + dx) * Math.cos(angle) - (product.z + dz) * Math.sin(angle),
-      shelfLevelY(shelf, level) + product.height + 0.03 + (product.dropOffset || 0),
-      shelf.z + (product.x + dx) * Math.sin(angle) + (product.z + dz) * Math.cos(angle),
-      currentCamera
-    ));
-    if (pointInPolygon(x, y, corners)) return product;
-  }
-  return null;
+  return pickProduct(shelf, level, x, y, currentCamera, shelfLevelY);
 }
 
 function readProductDimensions() {
@@ -514,7 +501,10 @@ function syncProductPanel() {
     productPanelCloseTimer = null;
     if (productPanelWindow.hidden) {
       productPanelWindow.hidden = false;
-      requestAnimationFrame(() => productPanelWindow.classList.add('is-open'));
+      renderScheduler.addAnimation('open-product-panel', () => {
+        if (currentProductShelf() && focusedLevelIndex !== null) productPanelWindow.classList.add('is-open');
+        return false;
+      });
     }
   } else if (!productPanelWindow.hidden && productPanelCloseTimer === null) {
     productPanelWindow.classList.remove('is-open');
@@ -582,24 +572,26 @@ function createProduct() {
 }
 
 function animateProductDrop(product) {
+  animateObjectDrop(product, 1.6);
+}
+
+function animateObjectDrop(object, fallHeight) {
   const startedAt = performance.now();
   const duration = 700;
-  const fallHeight = 1.6;
-  product.dropOffset = fallHeight;
-
-  function frame(now) {
-    const progress = Math.min(1, (now - startedAt) / duration);
-    const eased = 1 - Math.pow(1 - progress, 3);
-    product.dropOffset = fallHeight * (1 - eased);
-    draw();
-    if (progress < 1) requestAnimationFrame(frame);
-    else {
-      delete product.dropOffset;
-      draw();
+  object.dropOffset = fallHeight;
+  renderScheduler.addAnimation(Symbol('object-drop'), now => {
+    // Stop updating objects removed from the warehouse during their fall.
+    const exists = shelves.some(shelf => shelf === object
+      || Object.values(shelf.products || {}).some(items => Array.isArray(items) && items.includes(object)));
+    if (!exists) {
+      delete object.dropOffset;
+      return false;
     }
-  }
-
-  requestAnimationFrame(frame);
+    const progress = Math.min(1, (now - startedAt) / duration);
+    object.dropOffset = fallHeight * Math.pow(1 - progress, 3);
+    if (progress >= 1) delete object.dropOffset;
+    return progress < 1;
+  });
 }
 
 function drawShelfLevelSurface(shelf, level, camera) {
@@ -879,12 +871,6 @@ function floorOutlineEdges() {
   });
 }
 
-function drawProductSearchGuide() {
-  if (productSearchTarget && productSearchFrame === null) {
-    productSearchFrame = requestAnimationFrame(animateProductSearch);
-  }
-}
-
 function drawProductSearchHighlight(camera) {
   const target = productSearchTarget;
   if (!target) return;
@@ -932,54 +918,54 @@ function drawProductSearchHighlight(camera) {
   ctx.shadowColor = '#ff1f35';
   ctx.shadowBlur = 18 + pulse * 16;
   faces.forEach(face => {
-    polygon(face.map(index => points[index]), `rgba(255, 36, 52, ${0.24 + pulse * 0.2})`, `rgba(190, 12, 30, ${0.85 + pulse * 0.15})`, 2.5);
+          polygon(face.map(index => points[index]), `rgba(255, 16, 40, ${0.75 + pulse * 0.2})`, '#b90820', 2.5);
   });
   ctx.restore();
 }
 
+function getRenderScene() {
+  const cells = focusedShelfId === null ? floorCells() : [];
+  const highlightedArea = selectedFloorArea || hoveredFloorArea;
+  return {
+    pixelRatio, length, width, wallHeight, focusedShelfId, focusedLevelIndex,
+    shelves, shelfLevelY, selectedShelfId, hoveredShelfId,
+    selectedProductId, hoveredProductId, selectedShelfLevelIndex, hoveredLevelIndex,
+    searchHighlight: productSearchTarget ? {
+      shelfId: productSearchTarget.shelf.id, productId: productSearchTarget.product.id
+    } : null,
+    focusedShelf: shelves.find(shelf => shelf.id === focusedShelfId),
+    cells,
+    boundaryEdges: calculateFloorBoundaryEdges(cells),
+    highlightedCells: floorAreaPicking && highlightedArea
+      ? selectCellsInsideRegion(highlightedArea, cells) : [],
+    floorAreaPicking,
+    person
+  };
+}
+
+const webglRenderer = createWebGLRenderer({ canvas, requestRender: draw });
+const canvasRenderer = createCanvasRenderer({
+  canvas,
+  ctx,
+  painters: {
+    project, project3D, polygon, drawLine, drawShelves, drawShelfLevelSurface, drawShelfProductLabels,
+    drawRulers, drawIntersectionPoint, drawProductSearchHighlight
+  }
+});
+
+const renderScheduler = createRenderScheduler(now => {
+  updateCurrentCamera();
+  renderController.render(getRenderScene(), currentCamera, now);
+  updateShelfLockButtonPosition();
+  updateProductLabelButtonPosition();
+});
+const renderController = createRenderController({
+  webglRenderer, canvasRenderer, scheduler: renderScheduler, requestRender: draw
+});
+
+// Existing editing operations request a render instead of painting immediately.
 function draw() {
-  if (!canvas.width || !canvas.height) return;
-  const w = canvas.width / pixelRatio;
-  const h = canvas.height / pixelRatio;
-  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-
-  const background = ctx.createLinearGradient(0, 0, w, h);
-  background.addColorStop(0, '#ffffff');
-  background.addColorStop(.62, '#f7f9fa');
-  background.addColorStop(1, '#edf1f3');
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, w, h);
-
-  const maxDimension = Math.max(length, width);
-  const distance = maxDimension * 1.45 + 7;
-  const camera = createCamera(w, h);
-  if (focusedShelfId !== null) {
-    const focusedShelf = shelves.find(shelf => shelf.id === focusedShelfId);
-    if (focusedShelf && focusedLevelIndex !== null) drawShelfLevelSurface(focusedShelf, focusedLevelIndex, camera);
-    else drawShelves(camera);
-    return;
-  }
-  const cells = floorCells();
-  if (!cells.length) return;
-  drawWarehouseFloor({ ctx, cells, length, width, camera, canvasWidth: w, canvasHeight: h, project, drawLine });
-
-  const highlightedFloorArea = selectedFloorArea || hoveredFloorArea;
-  if (floorAreaPicking && highlightedFloorArea) {
-    cellsInsideRegion(highlightedFloorArea).forEach(cell => {
-      const points = [project(cell.x1, cell.z1, camera), project(cell.x2, cell.z1, camera), project(cell.x2, cell.z2, camera), project(cell.x1, cell.z2, camera)];
-      polygon(points, 'rgba(67, 177, 238, .43)', '#168bd0', 1.5);
-    });
-  }
-  drawWarehouseWalls({ ctx, edges: floorBoundaryEdges(), wallHeight, camera, project3D, polygon, drawLine });
-  drawShelves(camera);
-  drawRulers(camera);
-  if (person) drawWarehousePerson({ ctx, person, camera, project3D });
-  drawIntersectionPoint(camera);
-  drawDimensionLabel(ctx, project(length / 2, 0, camera), `${formatNumber(length)} m`, w, h);
-  drawDimensionLabel(ctx, project(0, width / 2, camera), `${formatNumber(width)} m`, w, h);
-  drawProductSearchHighlight(camera);
-  drawProductSearchGuide();
+  renderScheduler.request();
 }
 
 function createCamera(w, h, zoom = view.zoom, cameraView = {}) {
@@ -1002,6 +988,8 @@ function createCamera(w, h, zoom = view.zoom, cameraView = {}) {
     panY: view.panY
   });
   if (productSearchCameraPose) Object.assign(camera, productSearchCameraPose);
+  camera.near = 0.05;
+  camera.far = Math.max(1000, camera.distance + Math.hypot(length, width, wallHeight) * 2);
   return camera;
 }
 
@@ -1012,10 +1000,10 @@ function enterShelfView(shelf) {
   hoveredLevelIndex = null;
   focusedCameraAngle = -shelf.rotation * Math.PI / 180;
   focusedCameraElevation = 0.04;
-  targetFocusedCameraAngle = focusedCameraAngle;
-  targetFocusedCameraElevation = focusedCameraElevation;
+  navigation.targetFocusedCameraAngle = focusedCameraAngle;
+  navigation.targetFocusedCameraElevation = focusedCameraElevation;
   view.zoom = 1;
-  targetZoom = 1;
+  navigation.targetZoom = 1;
   exitShelfViewButton.textContent = '← Volver al plano de bodega';
   exitShelfViewButton.hidden = false;
   levelViewInfo.textContent = 'Haz doble clic en la superficie a nivel del suelo para colocar productos bajo la repisa.';
@@ -1031,10 +1019,10 @@ function enterShelfLevelView(shelf, level) {
   hoveredLevelIndex = null;
   focusedCameraAngle = -shelf.rotation * Math.PI / 180;
   focusedCameraElevation = 1.35;
-  targetFocusedCameraAngle = focusedCameraAngle;
-  targetFocusedCameraElevation = focusedCameraElevation;
+  navigation.targetFocusedCameraAngle = focusedCameraAngle;
+  navigation.targetFocusedCameraElevation = focusedCameraElevation;
   view.zoom = 1;
-  targetZoom = 1;
+  navigation.targetZoom = 1;
   const spacing = shelf.levels > 1 ? `${formatNumber((shelf.height - 0.16) / (shelf.levels - 1))} m` : 'no aplica';
   levelViewInfo.textContent = level === -1
     ? `Suelo hipotético de bodega · ${formatNumber(shelf.length)} × ${formatNumber(shelf.width)} m · Superficie plana sin relieve`
@@ -1063,7 +1051,7 @@ function exitShelfView() {
     levelViewInfo.hidden = true;
   }
   view.zoom = 1;
-  targetZoom = 1;
+  navigation.targetZoom = 1;
   syncProductPanel();
   draw();
 }
@@ -1073,7 +1061,7 @@ exitShelfViewButton.addEventListener('click', exitShelfView);
 function animateProductSearch(now) {
   if (!productSearchTarget) {
     productSearchFrame = null;
-    return;
+    return false;
   }
   if (productSearchFlight) {
     const flight = productSearchFlight;
@@ -1098,13 +1086,13 @@ function animateProductSearch(now) {
       view.angle = flight.toAngle;
       view.elevation = flight.toElevation;
       productSearchCameraPose = { ...flight.toPose };
-      targetAngle = flight.toAngle;
-      targetElevation = flight.toElevation;
+      navigation.targetAngle = flight.toAngle;
+      navigation.targetElevation = flight.toElevation;
       productSearchFlight = null;
     }
   }
-  draw();
-  productSearchFrame = requestAnimationFrame(animateProductSearch);
+  // Keep rendering while the search highlight pulses, even after arrival.
+  return true;
 }
 
 function startProductSearch(code) {
@@ -1165,29 +1153,31 @@ function startProductSearch(code) {
   productSearchTarget = match;
   productSearchStatus.textContent = `Encontrado: ${match.product.code} · ${match.shelf.name || match.shelf.identifier}. Vista frontal ampliada; producto y repisa resaltados.`;
 
-  if (zoomFrame !== null) cancelAnimationFrame(zoomFrame);
-  zoomFrame = null;
-  const targetZoom = fitZoom;
-  const targetAngle = shelfAngle;
-  const targetElevation = 0.16;
+  navigationController.cancelAnimations();
+  navigation.targetZoom = fitZoom;
+  navigation.targetAngle = shelfAngle;
+  navigation.targetElevation = 0.16;
+  const searchZoom = fitZoom;
+  const searchAngle = shelfAngle;
+  const searchElevation = 0.16;
   productSearchFlight = {
     startedAt: performance.now(),
     duration: 2100,
     fromZoom: view.zoom,
-    toZoom: targetZoom,
+    toZoom: searchZoom,
     fromPanX: view.panX,
     toPanX: 0,
     fromPanY: view.panY,
     toPanY: 0,
     fromAngle: view.angle,
-    toAngle: targetAngle,
+    toAngle: searchAngle,
     fromElevation: view.elevation,
-    toElevation: targetElevation,
+    toElevation: searchElevation,
     fromPose,
     toPose
   };
-  if (productSearchFrame !== null) cancelAnimationFrame(productSearchFrame);
-  productSearchFrame = requestAnimationFrame(animateProductSearch);
+  if (productSearchFrame !== null) renderScheduler.removeAnimation(productSearchFrame);
+  productSearchFrame = renderScheduler.addAnimation('product-search', animateProductSearch);
 }
 
 productSearchForm.addEventListener('submit', event => {
@@ -1197,7 +1187,7 @@ productSearchForm.addEventListener('submit', event => {
 clearProductSearchButton.addEventListener('click', () => {
   productSearchTarget = null;
   productSearchFlight = null;
-  if (productSearchFrame !== null) cancelAnimationFrame(productSearchFrame);
+  if (productSearchFrame !== null) renderScheduler.removeAnimation(productSearchFrame);
   productSearchFrame = null;
   productSearchInput.value = '';
   productSearchStatus.textContent = '';
@@ -1206,109 +1196,40 @@ clearProductSearchButton.addEventListener('click', () => {
 });
 
 function resetView() {
+  navigationController.cancelAnimations();
+  productSearchFlight = null;
   productSearchCameraPose = null;
   view.angle = -0.68;
   view.elevation = 0.83;
-  targetAngle = view.angle;
-  targetElevation = view.elevation;
+  navigation.targetAngle = view.angle;
+  navigation.targetElevation = view.elevation;
   view.zoom = 1;
-  targetZoom = 1;
+  navigation.targetZoom = 1;
   view.panX = 0;
   view.panY = 0;
   draw();
 }
 
-canvas.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 && event.button !== 2) return;
-  if (floorAreaPicking && event.button === 0) { view.dragging = false; view.panning = false; return; }
-  event.preventDefault();
-  view.dragging = event.button === 0;
-  view.panning = event.button === 2;
-  view.lastX = event.clientX;
-  view.lastY = event.clientY;
-  canvas.setPointerCapture(event.pointerId);
+const navigationController = setupNavigationEvents({
+  canvas,
+  view,
+  navigation,
+  getContext: () => ({ focusedShelfId, focusedLevelIndex, focusedCameraAngle, focusedCameraElevation, floorAreaPicking }),
+  onNavigate: () => {
+    if (!productSearchFlight) return;
+    productSearchFlight = null;
+    navigationController.cancelAnimations();
+    navigation.targetZoom = view.zoom;
+    navigation.targetAngle = view.angle;
+    navigation.targetElevation = view.elevation;
+  },
+  setFocusedCamera: (angle, elevation) => {
+    focusedCameraAngle = angle;
+    focusedCameraElevation = elevation;
+  },
+  requestRender: draw,
+  scheduler: renderScheduler
 });
-canvas.addEventListener('pointermove', (event) => {
-  if (!view.dragging && !view.panning) return;
-  const deltaX = event.clientX - view.lastX;
-  const deltaY = event.clientY - view.lastY;
-  view.lastX = event.clientX;
-  view.lastY = event.clientY;
-  if (focusedShelfId !== null) {
-    targetFocusedCameraAngle -= deltaX * 0.004;
-    targetFocusedCameraElevation = Math.max(-0.45, Math.min(Math.PI / 2, targetFocusedCameraElevation + deltaY * 0.003));
-    if (focusedCameraFrame === null) focusedCameraFrame = requestAnimationFrame(animateFocusedCamera);
-  } else if (view.panning) {
-    view.panX += deltaX;
-    view.panY += deltaY;
-  } else {
-    targetAngle -= deltaX * 0.004;
-    targetElevation = Math.max(0, Math.min(Math.PI / 2, targetElevation + deltaY * 0.003));
-    if (cameraFrame === null) cameraFrame = requestAnimationFrame(animateCamera);
-  }
-  draw();
-});
-function stopDragging() {
-  view.dragging = false;
-  view.panning = false;
-}
-canvas.addEventListener('pointerup', stopDragging);
-canvas.addEventListener('pointercancel', stopDragging);
-canvas.addEventListener('lostpointercapture', stopDragging);
-canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-function animateZoom() {
-  const difference = targetZoom - view.zoom;
-  if (Math.abs(difference) < 0.001) {
-    view.zoom = targetZoom;
-    zoomFrame = null;
-    draw();
-    return;
-  }
-  view.zoom += difference * 0.18;
-  draw();
-  zoomFrame = requestAnimationFrame(animateZoom);
-}
-
-function animateCamera() {
-  const angleDifference = targetAngle - view.angle;
-  const elevationDifference = targetElevation - view.elevation;
-  if (Math.abs(angleDifference) < 0.001 && Math.abs(elevationDifference) < 0.001) {
-    view.angle = targetAngle;
-    view.elevation = targetElevation;
-    cameraFrame = null;
-    draw();
-    return;
-  }
-  view.angle += angleDifference * 0.055;
-  view.elevation += elevationDifference * 0.055;
-  draw();
-  cameraFrame = requestAnimationFrame(animateCamera);
-}
-
-function animateFocusedCamera() {
-  const angleDifference = targetFocusedCameraAngle - focusedCameraAngle;
-  const elevationDifference = targetFocusedCameraElevation - focusedCameraElevation;
-  if (Math.abs(angleDifference) < 0.001 && Math.abs(elevationDifference) < 0.001) {
-    focusedCameraAngle = targetFocusedCameraAngle;
-    focusedCameraElevation = targetFocusedCameraElevation;
-    focusedCameraFrame = null;
-    draw();
-    return;
-  }
-  focusedCameraAngle += angleDifference * 0.055;
-  focusedCameraElevation += elevationDifference * 0.055;
-  draw();
-  focusedCameraFrame = requestAnimationFrame(animateFocusedCamera);
-}
-
-canvas.addEventListener('wheel', (event) => {
-  event.preventDefault();
-  const inLevelView = focusedShelfId !== null && focusedLevelIndex !== null;
-  const zoomFactor = event.deltaY < 0 ? (inLevelView ? 1.16 : 1.12) : (inLevelView ? 0.86 : 0.89);
-  const maxZoom = 40;
-  targetZoom = Math.max(0.5, Math.min(maxZoom, targetZoom * zoomFactor));
-  if (zoomFrame === null) zoomFrame = requestAnimationFrame(animateZoom);
-}, { passive: false });
 
 lengthInput.addEventListener('input', updateDimensions);
 widthInput.addEventListener('input', updateDimensions);
@@ -1480,22 +1401,7 @@ function findPersonAt(x, y) {
 }
 
 function findShelfAt(x, y) {
-  let candidate = null;
-  let nearest = Infinity;
-  shelves.forEach(shelf => {
-    const corners = shelfCorners(shelf, shelf.height).concat(shelfCorners(shelf, 0));
-    const projected = corners.map(point => project3D(point.x, point.y, point.z, currentCamera));
-    const minX = Math.min(...projected.map(point => point.x)) - 10;
-    const maxX = Math.max(...projected.map(point => point.x)) + 10;
-    const minY = Math.min(...projected.map(point => point.y)) - 10;
-    const maxY = Math.max(...projected.map(point => point.y)) + 10;
-    if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
-      const center = project3D(shelf.x, shelf.height / 2, shelf.z, currentCamera);
-      const distance = Math.hypot(x - center.x, y - center.y);
-      if (distance < nearest) { nearest = distance; candidate = shelf; }
-    }
-  });
-  return candidate;
+  return pickShelf(shelves, x, y, currentCamera, shelfLevelY);
 }
 
 canvas.addEventListener('pointermove', event => {
@@ -1567,7 +1473,7 @@ canvas.addEventListener('pointermove', event => {
   }
   if (hoveredProductId !== null) hoveredProductId = null;
   const shelf = findShelfAt(x, y);
-  const nextHoveredId = shelf ? shelf.id : null;
+  const nextHoveredId = shelf && !shelf.locked ? shelf.id : null;
   if (nextHoveredId !== hoveredShelfId || hoveredLevelIndex !== null) {
     hoveredShelfId = nextHoveredId;
     hoveredLevelIndex = null;
@@ -1595,23 +1501,7 @@ productLabelButton.addEventListener('pointerleave', event => {
 
 let currentCamera = null;
 function animateShelfDrop(shelf) {
-  const startedAt = performance.now();
-  const duration = 700;
-  const fallHeight = 2.2;
-
-  function frame(now) {
-    const progress = Math.min(1, (now - startedAt) / duration);
-    const eased = 1 - Math.pow(1 - progress, 3);
-    shelf.dropOffset = fallHeight * (1 - eased);
-    draw();
-    if (progress < 1) requestAnimationFrame(frame);
-    else {
-      delete shelf.dropOffset;
-      draw();
-    }
-  }
-
-  requestAnimationFrame(frame);
+  animateObjectDrop(shelf, 2.2);
 }
 
 function createShelf() {
@@ -1746,7 +1636,7 @@ setupWarehouseFileHandlers({
      hoveredLevelIndex = null;
      productSearchTarget = null;
      productSearchFlight = null;
-     if (productSearchFrame !== null) cancelAnimationFrame(productSearchFrame);
+     if (productSearchFrame !== null) renderScheduler.removeAnimation(productSearchFrame);
      productSearchFrame = null;
      productSearchStatus.textContent = '';
      exitShelfViewButton.hidden = true;
@@ -1883,30 +1773,7 @@ Object.entries(shelfInputs).forEach(([key, input]) => {
 });
 
 function findLevelAt(shelf, x, y) {
-  const thickness = Math.min(0.04, shelf.height / 5);
-  let bestLevel = null;
-  let bestDistance = Infinity;
-  const groundCorners = shelfLevelSurfaceCorners(shelf, -1, currentCamera);
-  if (pointInPolygon(x, y, groundCorners)) {
-    const groundCenter = project3D(shelf.x, 0, shelf.z, currentCamera);
-    bestLevel = -1;
-    bestDistance = Math.abs(y - groundCenter.y);
-  }
-  for (let level = 0; level < shelf.levels; level++) {
-    const levelY = shelfLevelY(shelf, level);
-    const corners = shelfCorners(shelf, levelY + thickness / 2).concat(shelfCorners(shelf, levelY - thickness / 2));
-    const projected = corners.map(point => project3D(point.x, point.y, point.z, currentCamera));
-    const minX = Math.min(...projected.map(point => point.x)) - 8;
-    const maxX = Math.max(...projected.map(point => point.x)) + 8;
-    const center = project3D(shelf.x, levelY, shelf.z, currentCamera);
-    const distance = Math.abs(y - center.y);
-    const levelSpacing = shelf.levels > 1 ? Math.abs(project3D(shelf.x, shelfLevelY(shelf, Math.min(level + 1, shelf.levels - 1)), shelf.z, currentCamera).y - center.y) : 0;
-    if (x >= minX && x <= maxX && distance <= Math.max(12, levelSpacing * 0.45) && distance < bestDistance) {
-      bestLevel = level;
-      bestDistance = distance;
-    }
-  }
-  return bestLevel;
+  return pickLevel(shelf, x, y, currentCamera, shelfLevelY);
 }
 
 canvas.addEventListener('dblclick', event => {
@@ -2021,7 +1888,7 @@ canvas.addEventListener('pointerdown', event => {
     const level = focusedShelf ? findLevelAt(focusedShelf, x, y) : null;
     if (focusedShelf && level !== null) {
       selectedShelfLevelIndex = level;
-      shelfLevelPointer.draggingIndex = focusedShelf.locked ? null : level;
+      shelfLevelPointer.draggingIndex = focusedShelf.locked || level === -1 ? null : level;
       shelfLevelPointer.lastY = y;
       canvas.setPointerCapture(event.pointerId);
       document.getElementById('shelfSelectionHint').textContent = level === -1
@@ -2251,11 +2118,5 @@ function updateCurrentCamera() {
   const h = canvas.height / pixelRatio;
   currentCamera = createCamera(w, h);
 }
-const originalDraw = draw;
-draw = function () {
-  updateCurrentCamera();
-  originalDraw();
-  updateShelfLockButtonPosition();
-  updateProductLabelButtonPosition();
-};
 syncShelfPanel();
+draw();

@@ -59,6 +59,20 @@
         <div class="measure-card"><label class="field-label" for="wallHeightInput">Altura de muros</label><div class="input-wrap"><input id="wallHeightInput" type="number" min="1" max="30" step="0.1" value="3" inputmode="decimal" /><span>m</span></div></div>
         <div class="area-card"><div class="area-label"><span class="area-symbol">▧</span> Superficie disponible</div><div class="area-value"><span id="areaValue">57,6</span><span class="area-unit">m²</span></div><p id="areaFormula">9,6 × 6 m · superficie disponible</p></div>
         <div class="settings-note"><span>ⓘ</span><p>Ajusta las dimensiones para visualizar el espacio de tu bodega.</p></div>
+        <details class="renderer-controls">
+          <summary>Motor gráfico y rendimiento</summary>
+          <label for="rendererMode">Motor preferido</label>
+          <select id="rendererMode">
+            <option value="webgl" selected>WebGL 2 (predeterminado)</option>
+            <option value="canvas">Canvas (comparar)</option>
+          </select>
+          <p id="rendererStatus" role="status">Inicializando motor gráfico…</p>
+          <p id="rendererMetrics">WebGL: — · Canvas: —</p>
+          <button id="compareRenderers" type="button" class="text-button">Comparar misma escena</button>
+          <p id="rendererComparison" role="status" aria-live="polite"></p>
+          <p>La prueba fija escena y cámara: 15 fotogramas de calentamiento y 90 muestras por motor. Mantén esta pestaña visible. Los ms miden trabajo CPU y envío de comandos, no tiempo GPU; los fps rAF incluyen la espera del navegador.</p>
+          <p>Compara también rotación, zoom, arrastre, bloqueo de repisas, pisos, búsqueda roja, etiquetas, recortes y carga/guardado. La prueba de rendimiento no valida estas funciones automáticamente.</p>
+        </details>
       </div>
       <div class="panel-bottom"><span class="save-dot"></span> Cambios guardados en esta sesión</div>
     </aside>

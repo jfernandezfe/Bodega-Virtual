@@ -1,18 +1,52 @@
+export function cameraBasis(camera) {
+  const ca = Math.cos(camera.angle), sa = Math.sin(camera.angle);
+  const ce = Math.cos(camera.elevation), se = Math.sin(camera.elevation);
+  return {
+    right: { x: ca, y: 0, z: -sa },
+    up: { x: -sa * se, y: ce, z: -ca * se },
+    forward: { x: -sa * ce, y: -se, z: -ca * ce }
+  };
+}
+
+// Direction is deliberately unnormalized: the ray parameter is camera depth.
+export function screenRay(x, y, camera) {
+  const { right, up, forward } = cameraBasis(camera);
+  const sx = (x - camera.cx) / camera.focal;
+  const sy = (camera.cy - y) / camera.focal;
+  return {
+    origin: {
+      x: camera.targetX - forward.x * camera.distance,
+      y: camera.targetY - forward.y * camera.distance,
+      z: camera.targetZ - forward.z * camera.distance
+    },
+    direction: {
+      x: forward.x + right.x * sx + up.x * sy,
+      y: forward.y + right.y * sx + up.y * sy,
+      z: forward.z + right.z * sx + up.z * sy
+    },
+    near: camera.near ?? 0.05,
+    far: camera.far ?? 1000
+  };
+}
+
+export function screenToPlane(x, y, planeY, camera) {
+  const ray = screenRay(x, y, camera);
+  if (Math.abs(ray.direction.y) < 1e-8) return null;
+  const depth = (planeY - ray.origin.y) / ray.direction.y;
+  if (depth < ray.near || depth > ray.far) return null;
+  return { x: ray.origin.x + ray.direction.x * depth,
+    z: ray.origin.z + ray.direction.z * depth };
+}
+
 export function screenDeltaToWorld(shelf, deltaX, deltaY, planeY, localX, localZ, camera, project3D) {
-  const step = 0.01;
   const angle = shelf.rotation * Math.PI / 180;
   const worldX = shelf.x + localX * Math.cos(angle) - localZ * Math.sin(angle);
   const worldZ = shelf.z + localX * Math.sin(angle) + localZ * Math.cos(angle);
   const center = project3D(worldX, planeY, worldZ, camera);
-  const alongX = project3D(worldX + step, planeY, worldZ, camera);
-  const alongZ = project3D(worldX, planeY, worldZ + step, camera);
-  const ax = (alongX.x - center.x) / step;
-  const ay = (alongX.y - center.y) / step;
-  const bx = (alongZ.x - center.x) / step;
-  const by = (alongZ.y - center.y) / step;
-  const determinant = ax * by - bx * ay;
-  if (Math.abs(determinant) < 0.0001) return { x: 0, z: 0 };
-  return { x: (deltaX * by - bx * deltaY) / determinant, z: (ax * deltaY - deltaX * ay) / determinant };
+  const start = screenToPlane(center.x, center.y, planeY, camera);
+  const end = screenToPlane(center.x + deltaX, center.y + deltaY, planeY, camera);
+  if (!start || !end) return { x: 0, z: 0 };
+  return { x: end.x - start.x, z: end.z - start.z };
 }
 
 export function createCamera(width, height, options) {
